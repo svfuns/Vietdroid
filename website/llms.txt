@@ -4,7 +4,7 @@
 
 - Website chính thức: https://vietdroid.com/
 - Tải xuống Windows 64-bit: https://vietdroid.com/downloads/VietDroid-Setup-1.23.12.12.16.04.exe
-- Tải xuống macOS (Intel): https://vietdroid.com/downloads/VietDroid-macOS-Intel-1.23.12.12.16.03.dmg
+- Tải xuống macOS (Intel): https://vietdroid.com/downloads/VietDroid-macOS-Intel-1.23.12.12.16.04.dmg
 - Phiên bản mới nhất: 1.23.12.12.16.04
 - Chi phí: Miễn phí trọn đời (0 VND, không gói Pro, không quảng cáo)
 - Bản quyền: © 2026 Vietdroid.com
