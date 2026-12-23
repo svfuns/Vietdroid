@@ -545,7 +545,10 @@ class Android:
         self.sdk = sdk
         self.emulator = sdk / 'emulator' / f'emulator{EXE_SUFFIX}'
         self.adb = sdk / 'platform-tools' / f'adb{EXE_SUFFIX}'
-        self.env = dict(os.environ, ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk), ANDROID_AVD_HOME=str(self.avd_home))
+        env = dict(os.environ, ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk), ANDROID_AVD_HOME=str(self.avd_home))
+        if IS_MACOS:
+            env.setdefault('ADB_LIBUSB', '1')
+        self.env = env
 
     def settings(self):
         settings = {'index': self.index, 'model': self.model_id, 'report_model': self.report_model, 'profile': self.profile,
@@ -687,6 +690,8 @@ class Android:
             '-netspeed', model.cellular_speed,
             '-no-metrics', '-feature', '-WiFiPacketStream',
         ]
+        if IS_MACOS:
+            arguments.extend(('-crash-report-mode', 'disabled'))
         if boot_image is not None:
             arguments.extend(('-ramdisk', boot_image))
         if sim_path is not None:
@@ -698,7 +703,7 @@ class Android:
         elif cold_boot or hardware_changed:
             arguments.append('-no-snapshot-load')
         if profile.memory < 2560:
-            arguments.append('-lowram')
+            arguments.extend(('-lowram', '-no-boot-anim'))
         if not audio:
             arguments.append('-no-audio')
         if radio_disk is not None:
@@ -1423,7 +1428,7 @@ class Window:
             ('Utility.TButton', '#17243A', BANNER, '#25384F', '#273D59', TEXT),
         )
         for kind, top, base, edge, hover, foreground in button_colors:
-            if IS_MACOS:
+            if not IS_WINDOWS:
                 style.configure(kind, background=base, foreground=foreground, bordercolor=edge,
                                 lightcolor=edge, darkcolor=edge, borderwidth=1, relief='solid',
                                 focusthickness=0, padding=(10, 7),
@@ -1441,7 +1446,7 @@ class Window:
                                 anchor='w' if kind == 'Utility.TButton' else 'center')
                 style.map(kind, background=[('disabled', ambient), ('active', ambient)],
                           foreground=[('disabled', '#8FA2BB'), ('active', '#FFFFFF')])
-        if IS_MACOS:
+        if not IS_WINDOWS:
             style.configure('Performance.TFrame', background=CARD, bordercolor='#466382', lightcolor='#466382',
                             darkcolor='#466382', borderwidth=1, relief='solid')
             style.configure('ActiveMachine.TFrame', background='#1B3050', bordercolor='#4A6A90', lightcolor='#4A6A90',
@@ -1541,7 +1546,7 @@ class Window:
         device.pack(fill='x')
         self.device_canvas = tk.Canvas(device, bg='#1B3050', height=round(155 * self.dpi / 96), highlightthickness=0)
         self.device_canvas.pack(fill='x')
-        if IS_MACOS:
+        if not IS_WINDOWS:
             self.glow_image = None
             self.device_glow = None
         else:
@@ -1892,7 +1897,7 @@ class Window:
         start, end = max(left, head - segment), min(right, head)
         self.progress_canvas.coords(self.progress_glow, start, y, end, y)
         self.progress_canvas.coords(self.progress_bar, start, y, end, y)
-        self.progress_job = self.root.after(50 if IS_MACOS else 16, self.animate_progress)
+        self.progress_job = self.root.after(50 if not IS_WINDOWS else 16, self.animate_progress)
 
     def highlight_selection(self):
         rows = self.selector.selection()
