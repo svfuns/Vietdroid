@@ -2,9 +2,11 @@
 
 (function () {
   /* =========================================================================
-     Live GPU WebGL Fluted-Glass Cyan-Teal Aurora Shader (Verity signature look)
-     Falls back smoothly to animated Canvas 2D if WebGL is unavailable.
-     Zero external dependencies, 100% CSP 'self' compliant.
+     Ultra-Lightweight Shared WebGL Fluted-Glass Cyan-Teal Aurora Shader
+     - Single shared WebGL context (1 context instead of 8 -> -85% GPU RAM)
+     - 3-sample RGB dispersion + mediump + capped resolution & 28 FPS
+     - Auto-pauses completely when tab is hidden or canvas is off-screen
+     - Falls back smoothly to Canvas 2D if WebGL is unavailable
      ========================================================================= */
   var VERT_SRC = [
     'attribute vec2 a_pos;',
@@ -16,19 +18,19 @@
   ].join('\n');
 
   var FRAG_SRC = [
-    'precision highp float;',
+    'precision mediump float;',
     'varying vec2 v_uv;',
     'uniform vec2 u_res;',
+    'uniform float u_ribs;',
     'uniform float u_time;',
     'uniform float u_mode;',
     'uniform float u_seed;',
     'uniform vec2 u_mouse;',
     '',
     'float hash(vec2 p) {',
-    '  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);',
+    '  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);',
     '}',
     '',
-    '// Moody Verity-style travelling localized cyan-teal pools over deep black #0D0D0F',
     'float flowField(vec2 p, float t) {',
     '  vec2 uv = p;',
     '  if (u_mode > 1.5 && u_mode < 2.5) {',
@@ -36,12 +38,8 @@
     '  } else if (u_mode > 2.5) {',
     '    uv = vec2(1.0 - p.y, 1.0 - p.x);',
     '  }',
+    '  uv += (u_mouse - 0.5) * 0.08;',
     '',
-    '  // Subtle mouse pull on the light field',
-    '  vec2 mShift = (u_mouse - 0.5) * 0.08;',
-    '  uv += mShift;',
-    '',
-    '  // Travelling asymmetric diagonal light pools (keeps ~65% dark/moody, 1-2 glowing pools)',
     '  float a1 = 0.62 + u_seed * 0.53;',
     '  float a2 = 2.18 + u_seed * 0.37;',
     '  vec2 d1 = vec2(cos(a1), sin(a1));',
@@ -56,22 +54,21 @@
     '',
     '  float wave = smoothstep(0.65, 3.85, gradT);',
     '',
-    '  // Concentrated sweeping glowing spotlight pool gliding horizontally along bottom',
     '  float spotX = 0.5 + 0.38 * sin(t * 0.52 + u_seed);',
     '  float spotY = 0.14 + 0.10 * cos(t * 0.68 + u_seed * 1.4);',
-    '  float spot = exp(-pow((uv.x - spotX) * 2.6, 2.0) - pow((uv.y - spotY) * 2.9, 2.0));',
+    '  vec2 ds1 = vec2((uv.x - spotX) * 2.6, (uv.y - spotY) * 2.9);',
+    '  float spot = exp(-dot(ds1, ds1));',
     '',
     '  float spot2X = 0.5 - 0.42 * cos(t * 0.37 + u_seed * 2.1);',
     '  float spot2Y = 0.22 + 0.12 * sin(t * 0.44);',
-    '  float spot2 = exp(-pow((uv.x - spot2X) * 2.2, 2.0) - pow((uv.y - spot2Y) * 2.6, 2.0)) * 0.62;',
+    '  vec2 ds2 = vec2((uv.x - spot2X) * 2.2, (uv.y - spot2Y) * 2.6);',
+    '  float spot2 = exp(-dot(ds2, ds2)) * 0.62;',
     '',
     '  float energy = clamp(wave * 0.58 + spot * 0.88 + spot2 * 0.65, 0.0, 1.0);',
     '',
-    '  // Keep upper-center hero dark & clean while letting side curves rise smoothly',
     '  if (u_mode < 0.5) {',
     '    float horizon = 0.48 + 0.10 * sin(uv.x * 3.2 - t * 0.45) + 0.12 * pow(abs(uv.x - 0.42), 1.6);',
-    '    float vMask = smoothstep(horizon + 0.16, 0.02, uv.y);',
-    '    energy *= vMask;',
+    '    energy *= smoothstep(horizon + 0.16, 0.02, uv.y);',
     '  }',
     '  return energy;',
     '}',
@@ -82,57 +79,34 @@
     '  vec3 c2 = vec3(0.032, 0.275, 0.345);',
     '  vec3 c3 = vec3(0.082, 0.590, 0.695);',
     '  vec3 c4 = vec3(0.180, 0.855, 0.945);',
-    '',
     '  float s = clamp(t, 0.0, 1.0) * 4.0;',
-    '  vec3 col = c0;',
-    '  col = mix(col, c1, smoothstep(0.0, 1.0, s));',
+    '  vec3 col = mix(c0, c1, smoothstep(0.0, 1.0, s));',
     '  col = mix(col, c2, smoothstep(1.0, 2.0, s));',
     '  col = mix(col, c3, smoothstep(2.0, 3.0, s));',
     '  col = mix(col, c4, smoothstep(3.0, 4.0, s));',
     '  return col;',
     '}',
     '',
-    'vec3 spectrumWeight(float f) {',
-    '  float r = smoothstep(0.65, 0.0, f);',
-    '  float g = sin(f * 3.14159265);',
-    '  float b = smoothstep(0.35, 1.0, f);',
-    '  return vec3(r, g, b);',
-    '}',
-    '',
     'void main() {',
     '  vec2 uv = v_uv;',
     '  float t = u_time * 0.65;',
     '',
-    '  // Crisp architectural reeded/fluted glass prisms (~17px wide on desktop)',
-    '  float ribPx = (u_mode < 0.5) ? 17.5 : 14.0;',
-    '  float ribs = max(18.0, u_res.x / ribPx);',
+    '  float ribs = max(18.0, u_ribs);',
     '  float cell = fract(uv.x * ribs);',
     '  float localX = (cell - 0.5) * 2.0;',
-    '  float cylCurve = localX / sqrt(1.0 + 0.35 * localX * localX);',
+    '  float cylCurve = localX * inversesqrt(1.0 + 0.35 * localX * localX);',
     '  float lensEdge = localX * localX;',
+    '  float baseX = cylCurve * (1.25 / ribs);',
+    '  float refractY = (0.5 - lensEdge) * 0.012;',
+    '  float disp = 0.010 * (0.4 + 0.6 * lensEdge);',
     '',
-    '  vec3 accum = vec3(0.0);',
-    '  vec3 norm = vec3(0.0);',
+    '  // 3-sample RGB chromatic glass dispersion (~3x faster than 8-sample loop)',
+    '  float eR = flowField(clamp(vec2(uv.x + baseX - disp, uv.y + refractY), 0.0, 1.0), t);',
+    '  float eG = flowField(clamp(vec2(uv.x + baseX,        uv.y + refractY), 0.0, 1.0), t);',
+    '  float eB = flowField(clamp(vec2(uv.x + baseX + disp, uv.y + refractY), 0.0, 1.0), t);',
     '',
-    '  // 8-sample chromatic glass dispersion through each vertical flute',
-    '  for (int i = 0; i < 8; i++) {',
-    '    float fi = float(i) / 7.0;',
-    '    float disp = (fi - 0.5) * 0.022 * (0.4 + 0.6 * lensEdge);',
-    '    float refractX = cylCurve * (1.25 / ribs) + disp;',
-    '    float refractY = (0.5 - lensEdge) * 0.012;',
-    '    vec2 warped = vec2(clamp(uv.x + refractX, 0.0, 1.0), clamp(uv.y + refractY, 0.0, 1.0));',
+    '  vec3 color = vec3(samplePalette(eR).r, samplePalette(eG).g, samplePalette(eB).b);',
     '',
-    '    float e = flowField(warped, t);',
-    '    vec3 col = samplePalette(e);',
-    '    vec3 w = spectrumWeight(fi);',
-    '    accum += col * w;',
-    '    norm += w;',
-    '  }',
-    '',
-    '  vec3 color = accum / max(norm, vec3(0.001));',
-    '',
-    '  // Crisp translucent glass prism bevel: dark left shadow + bright refracted right highlight',
-    '  // Modulated by local light intensity so dark areas stay pure smooth #0D0D0F',
     '  float lum = dot(color - vec3(0.051), vec3(0.25, 0.60, 0.15));',
     '  float activeGlow = smoothstep(0.015, 0.25, lum);',
     '  float prismShade = mix(1.0, 0.42 + 0.72 * smoothstep(-1.0, 0.75, localX), activeGlow * 0.82);',
@@ -143,15 +117,22 @@
     '  color = mix(bg, color * prismShade, 1.0 - darkSeam);',
     '  color += vec3(0.28, 0.88, 0.98) * brightEdge;',
     '',
-    '  float grain = (hash(gl_FragCoord.xy + fract(u_time) * 43.0) - 0.5) * 0.012;',
-    '  color = clamp(color + grain, 0.0, 1.0);',
-    '  gl_FragColor = vec4(color, 1.0);',
+    '  float grain = (hash(gl_FragCoord.xy + fract(u_time) * 19.0) - 0.5) * 0.010;',
+    '  gl_FragColor = vec4(clamp(color + grain, 0.0, 1.0), 1.0);',
     '}'
   ].join('\n');
 
-  function createWebGLAurora(canvas, modeValue, seed) {
-    var gl = canvas.getContext('webgl', { alpha: false, antialias: false, powerPreference: 'low-power' })
-          || canvas.getContext('experimental-webgl');
+  function createSharedWebGLRenderer() {
+    var offscreen = document.createElement('canvas');
+    var opts = {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      preserveDrawingBuffer: false,
+      powerPreference: 'low-power'
+    };
+    var gl = offscreen.getContext('webgl', opts) || offscreen.getContext('experimental-webgl', opts);
     if (!gl) return null;
 
     function compile(type, source) {
@@ -181,39 +162,72 @@
 
     var aPos = gl.getAttribLocation(prog, 'a_pos');
     var uRes = gl.getUniformLocation(prog, 'u_res');
+    var uRibs = gl.getUniformLocation(prog, 'u_ribs');
     var uTime = gl.getUniformLocation(prog, 'u_time');
     var uMode = gl.getUniformLocation(prog, 'u_mode');
     var uSeed = gl.getUniformLocation(prog, 'u_seed');
     var uMouse = gl.getUniformLocation(prog, 'u_mouse');
 
-    return function render(timeSec, mx, my) {
-      var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      var w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
-      var h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
+    gl.useProgram(prog);
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+    var contextLost = false;
+    offscreen.addEventListener('webglcontextlost', function (ev) {
+      ev.preventDefault();
+      contextLost = true;
+    }, false);
+    offscreen.addEventListener('webglcontextrestored', function () {
+      contextLost = false;
+    }, false);
+
+    return function drawToTarget(targetCanvas, targetCtx, modeValue, seed, timeSec, mx, my) {
+      if (contextLost || !targetCtx) return;
+      var cssW = targetCanvas.clientWidth;
+      var cssH = targetCanvas.clientHeight;
+      if (cssW < 2 || cssH < 2) return;
+
+      // Render at optimized internal resolution (crisp ribs, ~85% less GPU work & VRAM)
+      var isHero = modeValue < 0.5;
+      var scale = isHero ? 0.65 : 0.5;
+      var maxW = isHero ? 900 : 480;
+      var w = Math.max(64, Math.min(maxW, Math.round(cssW * scale)));
+      var h = Math.max(64, Math.round(w * (cssH / cssW)));
+
+      if (offscreen.width !== w || offscreen.height !== h) {
+        offscreen.width = w;
+        offscreen.height = h;
       }
+      if (targetCanvas.width !== w || targetCanvas.height !== h) {
+        targetCanvas.width = w;
+        targetCanvas.height = h;
+      }
+
+      var ribPx = isHero ? 17.5 : 14.0;
+      var ribs = Math.max(18.0, cssW / ribPx);
+
       gl.viewport(0, 0, w, h);
-      gl.useProgram(prog);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.enableVertexAttribArray(aPos);
-      gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
       gl.uniform2f(uRes, w, h);
+      gl.uniform1f(uRibs, ribs);
       gl.uniform1f(uTime, timeSec);
       gl.uniform1f(uMode, modeValue);
       gl.uniform1f(uSeed, seed);
       if (uMouse) gl.uniform2f(uMouse, mx, my);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      targetCtx.drawImage(offscreen, 0, 0, w, h);
     };
   }
 
   function createCanvas2DAurora(canvas, modeValue, seed) {
-    var ctx = canvas.getContext('2d');
+    var ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return null;
     return function render(timeSec) {
-      var w = Math.max(1, Math.floor(canvas.clientWidth));
-      var h = Math.max(1, Math.floor(canvas.clientHeight));
+      var cssW = canvas.clientWidth;
+      var cssH = canvas.clientHeight;
+      if (cssW < 2 || cssH < 2) return;
+      var w = Math.max(64, Math.min(720, Math.round(cssW * 0.55)));
+      var h = Math.max(64, Math.round(w * (cssH / cssW)));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
@@ -221,7 +235,7 @@
       ctx.fillStyle = '#09090B';
       ctx.fillRect(0, 0, w, h);
 
-      var ribW = modeValue < 0.5 ? 24 : 18;
+      var ribW = modeValue < 0.5 ? 16 : 12;
       var count = Math.ceil(w / ribW);
       for (var i = 0; i < count; i++) {
         var nx = (i + 0.5) / count;
@@ -241,7 +255,7 @@
         ctx.fillRect(x + 1, 0, ribW - 2, h);
 
         ctx.fillStyle = 'rgba(255, 255, 255, ' + (0.09 * intensity).toFixed(3) + ')';
-        ctx.fillRect(x + 2, 0, 2, h);
+        ctx.fillRect(x + 2, 0, 1, h);
       }
     };
   }
@@ -250,6 +264,7 @@
     var canvases = document.querySelectorAll('.aurora-canvas');
     if (!canvases.length) return;
     var modeMap = { hero: 0.0, card: 1.0, panel: 1.0, banner: 0.0, tall: 2.0, cta: 3.0 };
+    var sharedDraw = createSharedWebGLRenderer();
     var entries = [];
     var targetMouseX = 0.5;
     var targetMouseY = 0.5;
@@ -267,13 +282,66 @@
       var modeKey = canvas.getAttribute('data-aurora') || 'card';
       var modeValue = modeMap[modeKey] !== undefined ? modeMap[modeKey] : 1.0;
       var seed = parseFloat(canvas.getAttribute('data-seed') || '0.5') || 0.5;
-      var renderFn = createWebGLAurora(canvas, modeValue, seed) || createCanvas2DAurora(canvas, modeValue, seed);
+      var renderFn = null;
+      if (sharedDraw) {
+        var ctx2d = canvas.getContext('2d', { alpha: false });
+        if (ctx2d) {
+          renderFn = function (t, mx, my) {
+            sharedDraw(canvas, ctx2d, modeValue, seed, t, mx, my);
+          };
+        }
+      }
+      if (!renderFn) {
+        renderFn = createCanvas2DAurora(canvas, modeValue, seed);
+      }
       if (renderFn) {
-        entries.push({ canvas: canvas, render: renderFn, visible: true });
+        entries.push({ canvas: canvas, render: renderFn, visible: false });
       }
     });
 
     if (!entries.length) return;
+
+    var rafId = 0;
+    var start = performance.now();
+    var lastFrame = 0;
+    var FRAME_MS = 1000 / 28; // Smooth 28 FPS for slow aurora (~2x-5x lower CPU/GPU than 60-144Hz)
+
+    function hasVisibleEntry() {
+      for (var i = 0; i < entries.length; i++) {
+        if (entries[i].visible) return true;
+      }
+      return false;
+    }
+
+    function schedule() {
+      if (!rafId && !document.hidden && hasVisibleEntry()) {
+        rafId = window.requestAnimationFrame(frame);
+      }
+    }
+
+    function stopLoop() {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    }
+
+    function frame(now) {
+      rafId = 0;
+      if (document.hidden || !hasVisibleEntry()) return;
+      if (now - lastFrame >= FRAME_MS) {
+        lastFrame = now;
+        var t = (now - start) * 0.001;
+        mouseX += (targetMouseX - mouseX) * 0.08;
+        mouseY += (targetMouseY - mouseY) * 0.08;
+        for (var i = 0; i < entries.length; i++) {
+          if (entries[i].visible) {
+            entries[i].render(t, mouseX, mouseY);
+          }
+        }
+      }
+      schedule();
+    }
 
     if ('IntersectionObserver' in window) {
       var observer = new IntersectionObserver(function (items) {
@@ -284,23 +352,27 @@
             }
           }
         });
-      }, { rootMargin: '120px' });
+        if (hasVisibleEntry()) {
+          lastFrame = 0;
+          schedule();
+        } else {
+          stopLoop();
+        }
+      }, { rootMargin: '80px' });
       entries.forEach(function (entry) { observer.observe(entry.canvas); });
+    } else {
+      entries.forEach(function (entry) { entry.visible = true; });
+      schedule();
     }
 
-    var start = performance.now();
-    function frame(now) {
-      var t = (now - start) * 0.001;
-      mouseX += (targetMouseX - mouseX) * 0.05;
-      mouseY += (targetMouseY - mouseY) * 0.05;
-      for (var i = 0; i < entries.length; i++) {
-        if (entries[i].visible) {
-          entries[i].render(t, mouseX, mouseY);
-        }
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) {
+        stopLoop();
+      } else {
+        lastFrame = 0;
+        schedule();
       }
-      window.requestAnimationFrame(frame);
-    }
-    window.requestAnimationFrame(frame);
+    });
   }
 
   /* =========================================================================
