@@ -1,11 +1,37 @@
 {
-    "version": "1.23.12.12.16.03",
-    "url": "https://vietdroid.com/downloads/VietDroid-Setup-1.23.12.12.16.03.exe",
+    "version": "1.23.12.12.16.04",
+    "url": "https://vietdroid.com/downloads/VietDroid-Setup-1.23.12.12.16.04.exe",
     "latest_url": "https://vietdroid.com/downloads/VietDroid-Setup.exe",
-    "sha256": "c98eaf37a88e569974378e9f8777cd269549d9590f8786a1825901f420804364",
-    "size_bytes": 14820390,
+    "sha256": "44ceb8dbbf725dc521da361a101c3fb55cc33bb5f9a3fee7ef25a43fe269dff2",
+    "size_bytes": 14965820,
     "released": "2026-12-23",
-    "notes": "Nâng cấp bảo mật tự động cập nhật bằng chữ ký số Ed25519 chống giả mạo gói cài đặt.",
+    "notes": "Mở khóa chạy nhiều máy ảo Android 14 song song cùng lúc, thêm chế độ Tối đa (tận dụng toàn bộ nhân CPU, RAM, độ phân giải gốc & GPU + Vulkan).",
     "mandatory": false,
-    "signature": "eee5644f0ddda8c7cef8b38717a8c56c7ee207b44e44cd04e6d7251c7ce0effe117792a8898ca99907875fb4243d5ed2e4c4910e2d41e22043387d94d2269603"
+    "platforms": {
+        "macos_arm64": {
+            "version": "1.23.12.12.16.03",
+            "url": "https://vietdroid.com/downloads/VietDroid-macOS-AppleSilicon-1.23.12.12.16.03.dmg",
+            "sha256": "5a10465dfe3c5a6742f79735082bc3e940813ce05397eb4169080781d404efb8",
+            "size_bytes": 14446285,
+            "mandatory": false,
+            "signature": "4202df74f1191400b36e73174f03735a0e7a05226399d235817a3da06193ae6de2dab27a3f1f09e45af7229fc4ae76588f5cbb33fbf7c74c0f94e41938a67501"
+        },
+        "macos_x64": {
+            "version": "1.23.12.12.16.03",
+            "url": "https://vietdroid.com/downloads/VietDroid-macOS-Intel-1.23.12.12.16.03.dmg",
+            "sha256": "53e7e5cf9023407101bf9cb254472e917c87f078d924f3b168d6228888b80c2d",
+            "size_bytes": 15219303,
+            "mandatory": false,
+            "signature": "4e0808812ff9dcc44c7066805c255fc5932a3a9cea57618a3cc16badf1aa2c5a9a54378f6ff4512dac0d31aa6fd0dc6686d019aaf5c3e31aba8f3aa196cd8906"
+        },
+        "linux_x64": {
+            "version": "1.23.12.12.16.03",
+            "url": "https://vietdroid.com/downloads/VietDroid-Linux-x64-1.23.12.12.16.03.tar.gz",
+            "sha256": "e99cf854beabdb02f3928b466ec4cb2ef1fe46e20b79793368b8be1b4a52929f",
+            "size_bytes": 12551488,
+            "mandatory": false,
+            "signature": "dc332856b6735c9086d8c46be39a260e599ef23b346ee58ba51b068ce82d08baaa1772b4030d705ba80f15cace0095cde83d4a24720be3c8af5581ad59b17d0e"
+        }
+    },
+    "signature": "420fb3dc74d006c626d92303ad233d4fa25f3b95d5a01ce4ff28a4e607b1ea7043435fcc92efc86dc22eadb40f1abd227c9e3fd1be164d0be94568d411d82906"
 }

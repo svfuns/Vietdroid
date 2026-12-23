@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Version = '',
     [string]$Notes = 'Phiên bản đầu tiên với 100 mẫu máy Android, tự động tối ưu máy yếu (2 GB + Snapshot), tự động tải Android 14 và tự động cập nhật.',
     [switch]$SkipSign
@@ -140,6 +140,16 @@ New-Item -ItemType Directory -Force -Path $DownloadsDir | Out-Null
 Copy-Item -Path $SetupExe -Destination (Join-Path $DownloadsDir $VersionedName) -Force
 Copy-Item -Path $SetupExe -Destination (Join-Path $DownloadsDir 'VietDroid-Setup.exe') -Force
 
+$UpdateJsonPath = Join-Path $WebDir 'update.json'
+$ExistingPlatforms = $null
+if (Test-Path $UpdateJsonPath) {
+    try {
+        $PrevJson = Get-Content -Path $UpdateJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($PrevJson.PSObject.Properties['platforms']) {
+            $ExistingPlatforms = $PrevJson.platforms
+        }
+    } catch {}
+}
 $ReleasePayload = [ordered]@{
     version    = $Version
     url        = "https://vietdroid.com/downloads/$VersionedName"
@@ -150,8 +160,10 @@ $ReleasePayload = [ordered]@{
     notes      = $Notes
     mandatory  = $false
 }
-$UpdateJson = $ReleasePayload | ConvertTo-Json -Depth 4
-$UpdateJsonPath = Join-Path $WebDir 'update.json'
+if ($ExistingPlatforms) {
+    $ReleasePayload['platforms'] = $ExistingPlatforms
+}
+$UpdateJson = $ReleasePayload | ConvertTo-Json -Depth 6
 [System.IO.File]::WriteAllText($UpdateJsonPath, $UpdateJson + "`n", (New-Object System.Text.UTF8Encoding($false)))
 
 if (-not $SkipSign) {
@@ -169,7 +181,7 @@ if (Test-Path $IndexFile) {
     $Html = [regex]::Replace($Html, 'VietDroid-Setup-[0-9A-Za-z._-]+\.exe', $VersionedName)
     $Html = [regex]::Replace($Html, 'v[0-9]+(?:\.[0-9]+){2,}', "v$Version")
     $Html = [regex]::Replace($Html, '(Phiên bản\s*(?:<strong>)?|Tải xuống VietDroid\s*<span class="cyan-text">|<span>Phiên bản</span><strong>|"softwareVersion":\s*")[0-9]+(?:\.[0-9]+){2,}', "`${1}$Version")
-    $Html = [regex]::Replace($Html, '\b[0-9]+\.[0-9]{2} MB\b', $SizeMb)
+    $Html = [regex]::Replace($Html, '(Tải cho Windows \()[0-9]+\.[0-9]{2} MB(\))', "`${1}$SizeMb`${2}")
     [System.IO.File]::WriteAllText($IndexFile, $Html, (New-Object System.Text.UTF8Encoding($false)))
 }
 $LlmsFile = Join-Path $WebDir 'llms.txt'
