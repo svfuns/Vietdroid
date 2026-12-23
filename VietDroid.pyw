@@ -36,7 +36,7 @@ else:
 
 
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APP_VERSION = '1.23.12.12.16.03'
+APP_VERSION = '1.23.12.12.16.04'
 APP_COPYRIGHT = '© 2026 Vietdroid.com'
 CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
 if IS_WINDOWS:
@@ -303,11 +303,13 @@ class Profile(NamedTuple):
     max_refresh_rate: int
     audio: bool
     quick_boot: bool
+    unlimited: bool = False
 
 
 PROFILES = {
     'Mượt': Profile(4, 3072, 480, 214, 45, True, False),
     'Chơi game': Profile(6, 4096, 720, 320, 60, True, False),
+    'Tối đa': Profile(0, 0, 0, 640, 120, True, False, True),
     'Siêu nhẹ': Profile(2, 2048, 360, 160, 30, False, True),
 }
 GRAPHICS = {
@@ -592,13 +594,32 @@ class Android:
 
     def display_settings(self, profile):
         model = DEVICE_MODELS[self.model_id]
+        if profile.unlimited or profile.width <= 0:
+            width, height = model.width, model.height
+            density = round(math.hypot(width, height) / model.diagonal)
+            return DisplaySettings(width, height, min(density, profile.max_density),
+                                   min(model.max_refresh_rate, profile.max_refresh_rate))
         height = 2 * round(profile.width * model.height / (2 * model.width))
         density = round(math.hypot(profile.width, height) / model.diagonal)
         return DisplaySettings(profile.width, height, min(density, profile.max_density),
                                min(model.max_refresh_rate, profile.max_refresh_rate))
 
     def allocated_cores(self, profile):
-        return min(profile.cores, DEVICE_MODELS[self.model_id].cpu_cores, os.cpu_count() or profile.cores)
+        host_cores = os.cpu_count() or 4
+        if profile.unlimited or profile.cores <= 0:
+            return max(1, host_cores)
+        return min(profile.cores, DEVICE_MODELS[self.model_id].cpu_cores, host_cores)
+
+    def allocated_memory(self, profile):
+        if not profile.unlimited and profile.memory > 0:
+            return profile.memory
+        ram_mb = host_memory_mb()
+        if ram_mb <= 0:
+            return 8192
+        # Allocate up to ~75% of host RAM (keeping >= 2 GB free for host OS stability)
+        max_safe = min(ram_mb * 3 // 4, max(4096, ram_mb - 2048))
+        rounded = (max_safe // 512) * 512
+        return max(4096, min(32768, rounded))
 
     @property
     def renderer(self):
@@ -683,10 +704,11 @@ class Android:
             cold_boot = cold_boot or not self.radio_marker.is_file()
         port = claim_port(self.radio.console_port if self.radio else None)
         port_args = ('-port', str(port)) if port <= 5584 else ('-ports', f'{port},{port + 1}')
+        mem_mb = self.allocated_memory(profile)
         arguments = [
             self.emulator, '@' + self.device, *port_args, '-accel', 'on', '-gpu',
             'host' if graphics == 'opengl' else graphics,
-            '-cores', str(self.allocated_cores(profile)), '-memory', str(profile.memory),
+            '-cores', str(self.allocated_cores(profile)), '-memory', str(mem_mb),
             '-netspeed', model.cellular_speed,
             '-no-metrics', '-feature', '-WiFiPacketStream',
         ]
@@ -702,8 +724,8 @@ class Android:
             arguments.append('-no-snapshot')
         elif cold_boot or hardware_changed:
             arguments.append('-no-snapshot-load')
-        if profile.memory < 2560:
-            arguments.extend(('-lowram', '-no-boot-anim'))
+        if mem_mb < 2560:
+            arguments.append('-lowram')
         if not audio:
             arguments.append('-no-audio')
         if radio_disk is not None:
@@ -795,13 +817,15 @@ class Android:
                 raise OSError(f'Không tìm thấy dữ liệu của {self.name} tại {self.avd_home}.')
         model = DEVICE_MODELS[self.model_id]
         display = self.display_settings(profile)
+        mem_mb = self.allocated_memory(profile)
         hardware = {
-            'hw.cpu.ncore': self.allocated_cores(profile), 'hw.ramSize': profile.memory,
+            'hw.cpu.ncore': self.allocated_cores(profile), 'hw.ramSize': mem_mb,
             'hw.gpu.mode': 'host' if graphics == 'opengl' else graphics,
             'hw.lcd.width': display.width, 'hw.lcd.height': display.height,
             'hw.lcd.density': display.density, 'hw.lcd.vsync': display.refresh_rate,
             'hw.dPad': 'no', 'hw.trackBall': 'no', 'hw.sensors.pressure': 'yes' if model.barometer else 'no',
         }
+        data_size = '16G' if profile.unlimited else ('8G' if mem_mb >= 4096 else '4G')
         config = {
             'AvdId': self.device, 'avd.ini.displayname': f'VietDroid - {self.name}', 'avd.ini.encoding': 'UTF-8',
             'abi.type': ANDROID_ABI, 'tag.id': 'google_apis_playstore', 'tag.display': 'Google Play',
@@ -810,7 +834,7 @@ class Android:
             'hw.initialOrientation': 'Portrait', 'hw.keyboard': 'yes', 'hw.mainKeys': 'no',
             'hw.device.name': self.model_id, 'hw.device.manufacturer': model.manufacturer,
             'hw.camera.back': 'none', 'hw.camera.front': 'none',
-            'disk.dataPartition.size': '8G' if profile.memory >= 4096 else '4G',
+            'disk.dataPartition.size': data_size,
             'showDeviceFrame': 'no', 'skin.dynamic': 'yes', 'PlayStore.enabled': 'true',
         }
         if self.guest_serial:
@@ -1393,7 +1417,7 @@ class Window:
         self.pending_update_installer = None
         self.uninstaller = self.find_uninstaller()
         self.analytics = AppAnalytics(DATA, APP_VERSION)
-        self.work = ThreadPoolExecutor(max_workers=4)
+        self.work = ThreadPoolExecutor(max_workers=12)
         self.closing = False
 
         root.title('VietDroid')
@@ -1924,7 +1948,15 @@ class Window:
         return ttk.Button(parent, text=title, command=command, style='Primary.TButton' if primary else 'TButton')
 
     def can_switch(self):
-        return not self.closing and not any(machine.running or machine.busy for machine in self.machines)
+        return not self.closing and self.sdk_install_job is None and self.update_download_job is None
+
+    def model_column_text(self, machine):
+        model = DEVICE_MODELS[machine.model_id].name
+        if not machine.report_model:
+            model = f'Màn hình {model}'
+        if machine.running:
+            return f'● Đang chạy · {model}'
+        return model
 
     def model_label(self, machine):
         model = DEVICE_MODELS[machine.model_id]
@@ -1952,11 +1984,8 @@ class Window:
     def rebuild_list(self):
         self.selector.delete(*self.selector.get_children())
         for machine in self.machines:
-            model = DEVICE_MODELS[machine.model_id].name
-            if not machine.report_model:
-                model = f'Màn hình {model}'
             self.selector.insert('', 'end', iid=str(machine.index), text=self.list_label(machine.name),
-                                 image=self.rename_art, values=(model,))
+                                 image=self.rename_art, values=(self.model_column_text(machine),))
         self.select_machine(self.selected)
 
     def select_machine(self, machine):
@@ -2060,17 +2089,19 @@ class Window:
         display = machine.display_settings(profile)
         model = DEVICE_MODELS[machine.model_id]
         modem = 'Giới hạn LTE' if model.cellular_speed == 'lte' else 'Tốc độ đầy đủ'
-        memory = f'{profile.memory:,}'.replace(',', '.')
+        memory = f'{machine.allocated_memory(profile):,}'.replace(',', '.')
         snapshot = ' · Snapshot' if profile.quick_boot and machine.renderer != 'software' else ''
         gpu_note = ' · Vulkan' if machine.renderer == 'host' else ''
+        max_note = ' · Toàn bộ phần cứng' if profile.unlimited else ''
         weak_note = ' · Tự động máy yếu' if is_weak_host() and machine.profile == 'Siêu nhẹ' else ''
-        self.specs.configure(text=f'{machine.allocated_cores(profile)} nhân CPU ảo · {memory} MB RAM{snapshot}\n'
+        self.specs.configure(text=f'{machine.allocated_cores(profile)} nhân CPU · {memory} MB RAM{snapshot}{max_note}\n'
                                   f'{display.width} × {display.height} · {display.density} dpi · {display.refresh_rate} Hz{gpu_note}\n'
                                   f'Mạng ảo · {modem}{weak_note}')
 
     def update_graphics_label(self):
         renderer = self.selected.renderer if self.selected else None
-        label = {'software': 'CPU', 'host': 'GPU Windows', 'opengl': 'GPU Windows · OpenGL'}.get(renderer)
+        host_gpu = 'GPU Windows' if IS_WINDOWS else ('GPU macOS' if IS_MACOS else 'GPU Linux')
+        label = {'software': 'CPU', 'host': host_gpu, 'opengl': f'{host_gpu} · OpenGL'}.get(renderer)
         self.graphics_label.configure(text=f'Đồ họa · {label}' if label else 'Đồ họa')
 
     def show_machine(self):
@@ -2199,6 +2230,7 @@ class Window:
     def delete_selected(self):
         machine = self.selected
         if (not machine or self.delete_candidate or not self.can_switch()
+                or machine.running or machine.busy
                 or self.creating_machine or self.renaming_machine):
             return
         self.clear_notice()
@@ -2212,6 +2244,7 @@ class Window:
     def delete_confirmed(self):
         machine = self.delete_candidate
         return (machine is not None and machine is self.selected and self.can_switch()
+                and not machine.running and not machine.busy
                 and not self.creating_machine and not self.renaming_machine
                 and unicodedata.normalize('NFC', self.delete_code.get()) == f'xoamay_{machine.name}')
 
@@ -2298,7 +2331,7 @@ class Window:
         selected_name = self.profile.get()
         profile = PROFILES[selected_name]
         self.sound.set(profile.audio)
-        if selected_name == 'Chơi game':
+        if selected_name in ('Chơi game', 'Tối đa'):
             self.graphics.set('GPU của máy')
         self.save_options()
         self.update_specs(profile)
@@ -2335,6 +2368,12 @@ class Window:
             heading = f'Máy ảo ({running_count}/{len(self.machines)})'
         if self.machine_heading.cget('text') != heading:
             self.machine_heading.configure(text=heading)
+        for entry in self.machines:
+            row = str(entry.index)
+            if self.selector.exists(row):
+                wanted = self.model_column_text(entry)
+                if self.selector.set(row, 'model') != wanted:
+                    self.selector.set(row, 'model', wanted)
 
         machine = self.selected
         sdk_installing = self.sdk_install_job is not None
@@ -2347,6 +2386,8 @@ class Window:
         connected = available and machine.booted
         can_switch_machine = self.can_switch() and not busy_overlay
         can_manage = can_switch_machine and not self.creating_machine and not self.renaming_machine
+        can_change_sdk = can_manage and not any(entry.running or entry.busy for entry in self.machines)
+        can_start_selected = bool(can_manage and editable)
         title, message = machine.status if machine else ('', 'Bấm Tạo máy để thêm một máy Android.')
         progress_fraction = None
         if updating and self.update_download_state is not None:
@@ -2390,15 +2431,15 @@ class Window:
         if self.play_button.cget('text') != play_text:
             self.play_button.configure(text=play_text)
         for button, active in (
-            (self.audio, editable), (self.sdk_button, can_manage), (self.new_button, can_switch_machine),
+            (self.audio, editable), (self.sdk_button, can_change_sdk), (self.new_button, can_switch_machine),
             (self.confirm_create, self.creating_machine and can_switch_machine),
-            (self.delete_button, machine and can_manage and self.delete_candidate is None),
+            (self.delete_button, can_start_selected and self.delete_candidate is None),
             (self.log_button, machine),
             (self.update_button, not self.closing and not busy_overlay and self.update_check_job is None),
             (self.uninstall_button, not self.closing and not busy_overlay and not any(entry.busy for entry in self.machines)),
             (self.shortcut_button, machine and not self.creating_machine and not self.renaming_machine and not self.closing and not self.shortcut_job),
-            (self.start_button, can_manage and (installed or not busy_overlay)),
-            (self.cold_button, can_manage and installed and PROFILES[machine.profile].quick_boot
+            (self.start_button, (can_start_selected and installed) or (can_manage and machine and not installed and not busy_overlay)),
+            (self.cold_button, can_start_selected and installed and PROFILES[machine.profile].quick_boot
              and machine.renderer != 'software'),
             (self.stop_button, busy_overlay or available),
             (self.play_button, connected or (available and machine.awaiting_ui)), (self.apk_button, connected),
@@ -2442,7 +2483,8 @@ class Window:
 
     def start(self, cold_boot=False):
         machine = self.selected
-        if not machine or not self.can_switch() or self.sdk_install_job is not None:
+        if (not machine or not self.can_switch() or machine.running or machine.busy
+                or self.sdk_install_job is not None or self.update_download_job is not None):
             return
         if not machine.installed:
             self.start_sdk_setup()
