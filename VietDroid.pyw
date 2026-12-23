@@ -1423,18 +1423,40 @@ class Window:
             ('Utility.TButton', '#17243A', BANNER, '#25384F', '#273D59', TEXT),
         )
         for kind, top, base, edge, hover, foreground in button_colors:
-            self.style_surface(style, kind, top, base, edge, kind='Button', hover=hover)
-            ambient = BANNER if kind == 'Utility.TButton' else PAGE
-            style.configure(kind, background=ambient, foreground=foreground, padding=(10, 7),
-                            anchor='w' if kind == 'Utility.TButton' else 'center')
-            style.map(kind, background=[('disabled', ambient), ('active', ambient)],
-                      foreground=[('disabled', '#8FA2BB'), ('active', '#FFFFFF')])
-        self.style_surface(style, 'Performance.TFrame', '#1C2C45', CARD, '#466382')
-        self.style_surface(style, 'ActiveMachine.TFrame', '#1D3455', '#1B3050', '#4A6A90')
-        self.style_surface(style, 'Machines.TFrame', '#1D2E46', CARD, '#3C5877')
-        self.style_surface(style, 'StatePill.TLabel', '#264766', '#1B3552', '#58BCEB', kind='Label')
-        style.configure('StatePill.TLabel', background='#1D3556', foreground='#9CDDFF', font=self.ui_font(11, True), padding=(9, 2))
-        style.configure('Performance.TFrame', background=BANNER)
+            if IS_MACOS:
+                style.configure(kind, background=base, foreground=foreground, bordercolor=edge,
+                                lightcolor=edge, darkcolor=edge, borderwidth=1, relief='solid',
+                                focusthickness=0, padding=(10, 7),
+                                anchor='w' if kind == 'Utility.TButton' else 'center')
+                style.map(kind,
+                          background=[('disabled', '#1B283B'), ('pressed', hover), ('active', hover)],
+                          bordercolor=[('disabled', '#324760'), ('active', '#70C9FF')],
+                          lightcolor=[('disabled', '#324760'), ('active', '#70C9FF')],
+                          darkcolor=[('disabled', '#324760'), ('active', '#70C9FF')],
+                          foreground=[('disabled', '#8FA2BB'), ('active', '#FFFFFF')])
+            else:
+                self.style_surface(style, kind, top, base, edge, kind='Button', hover=hover)
+                ambient = BANNER if kind == 'Utility.TButton' else PAGE
+                style.configure(kind, background=ambient, foreground=foreground, padding=(10, 7),
+                                anchor='w' if kind == 'Utility.TButton' else 'center')
+                style.map(kind, background=[('disabled', ambient), ('active', ambient)],
+                          foreground=[('disabled', '#8FA2BB'), ('active', '#FFFFFF')])
+        if IS_MACOS:
+            style.configure('Performance.TFrame', background=CARD, bordercolor='#466382', lightcolor='#466382',
+                            darkcolor='#466382', borderwidth=1, relief='solid')
+            style.configure('ActiveMachine.TFrame', background='#1B3050', bordercolor='#4A6A90', lightcolor='#4A6A90',
+                            darkcolor='#4A6A90', borderwidth=1, relief='solid')
+            style.configure('Machines.TFrame', background=CARD, bordercolor='#3C5877', lightcolor='#3C5877',
+                            darkcolor='#3C5877', borderwidth=1, relief='solid')
+            style.configure('StatePill.TLabel', background='#1B3552', foreground='#9CDDFF', bordercolor='#58BCEB',
+                            borderwidth=1, relief='solid', font=self.ui_font(11, True), padding=(9, 2))
+        else:
+            self.style_surface(style, 'Performance.TFrame', '#1C2C45', CARD, '#466382')
+            self.style_surface(style, 'ActiveMachine.TFrame', '#1D3455', '#1B3050', '#4A6A90')
+            self.style_surface(style, 'Machines.TFrame', '#1D2E46', CARD, '#3C5877')
+            self.style_surface(style, 'StatePill.TLabel', '#264766', '#1B3552', '#58BCEB', kind='Label')
+            style.configure('StatePill.TLabel', background='#1D3556', foreground='#9CDDFF', font=self.ui_font(11, True), padding=(9, 2))
+            style.configure('Performance.TFrame', background=BANNER)
         style.configure('TCombobox', padding=(6, 4), arrowsize=13, background='#243953', fieldbackground=PAGE,
                         foreground=TEXT, arrowcolor=MUTED, bordercolor=CARD_BORDER, lightcolor=PAGE, darkcolor=PAGE)
         style.configure('MachineName.TEntry', fieldbackground='#18263C', foreground=TEXT, insertcolor=TEXT,
@@ -1519,8 +1541,12 @@ class Window:
         device.pack(fill='x')
         self.device_canvas = tk.Canvas(device, bg='#1B3050', height=round(155 * self.dpi / 96), highlightthickness=0)
         self.device_canvas.pack(fill='x')
-        self.glow_image = tk.PhotoImage(master=root, file=str(APP_DIR / 'VietDroid-glow.png'))
-        self.device_glow = self.device_canvas.create_image(0, 0, image=self.glow_image)
+        if IS_MACOS:
+            self.glow_image = None
+            self.device_glow = None
+        else:
+            self.glow_image = tk.PhotoImage(master=root, file=str(APP_DIR / 'VietDroid-glow.png'))
+            self.device_glow = self.device_canvas.create_image(0, 0, image=self.glow_image)
         self.device_phone = self.device_canvas.create_image(0, 0, anchor='nw')
         self.device_title = self.device_canvas.create_text(0, 0, anchor='nw', fill=TEXT, font=self.ui_font(18, True))
         self.stage = ttk.Label(self.device_canvas, style='StatePill.TLabel')
@@ -1789,7 +1815,8 @@ class Window:
         size = event.width, event.height
         if size != self.device_size:
             self.device_size = size
-            self.device_canvas.coords(self.device_glow, event.width / 2, event.height / 2)
+            if self.device_glow is not None:
+                self.device_canvas.coords(self.device_glow, event.width / 2, event.height / 2)
             self.position_device_text(event.width)
 
     def position_device_text(self, width):
@@ -1865,7 +1892,7 @@ class Window:
         start, end = max(left, head - segment), min(right, head)
         self.progress_canvas.coords(self.progress_glow, start, y, end, y)
         self.progress_canvas.coords(self.progress_bar, start, y, end, y)
-        self.progress_job = self.root.after(16, self.animate_progress)
+        self.progress_job = self.root.after(50 if IS_MACOS else 16, self.animate_progress)
 
     def highlight_selection(self):
         rows = self.selector.selection()
