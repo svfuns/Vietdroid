@@ -89,7 +89,7 @@
         "downloadUrl": "https://vietdroid.com/downloads/VietDroid-Setup-1.23.12.12.16.03.exe",
         "softwareVersion": "1.23.12.12.16.03",
         "fileSize": "14.13 MB",
-        "operatingSystem": "Windows 10, Windows 11 (64-bit)",
+        "operatingSystem": "Windows 10, Windows 11 (64-bit), macOS (Intel)",
         "applicationCategory": "UtilitiesApplication",
         "inLanguage": "vi-VN",
         "image": "https://vietdroid.com/assets/og-vietdroid.png",
@@ -206,7 +206,7 @@
   <link rel="stylesheet" href="assets/styles.css?v=4">
   <script src="assets/gtm-init.js?v=4"></script>
   <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-WBVKGNML"></script>
-  <script src="assets/app.js?v=5" defer></script>
+  <script src="assets/app.js?v=6" defer></script>
 </head>
 <body>
   <header class="navbar" id="top">
@@ -269,14 +269,16 @@
         </p>
 
         <div class="hero-cta">
-          <a class="btn btn-primary" href="downloads/VietDroid-Setup-1.23.12.12.16.03.exe" download>
+          <a class="btn btn-primary" href="downloads/VietDroid-Setup-1.23.12.12.16.03.exe" download data-download-platform="windows">
             Tải VietDroid cho Windows
           </a>
-          <a class="btn btn-outline" href="#capabilities">Khám phá tính năng</a>
+          <a class="btn btn-outline" href="downloads/VietDroid-macOS-Intel-1.23.12.12.16.03.dmg" download data-download-platform="macos_intel">
+            Tải cho macOS (Intel)
+          </a>
         </div>
 
         <p class="hero-meta">
-          100% Free Forever · Windows 10 / 11 (64-bit) · 14.13 MB · Tự cài Android 14
+          100% Free Forever · Windows 10 / 11 (64-bit) &amp; macOS Intel · Tự cài Android 14
         </p>
       </div>
     </section>
@@ -781,15 +783,18 @@
           <div class="download-left">
             <div class="download-badges">
               <span class="cyan-pill">FREE FOREVER · BẢN CHÍNH THỨC</span>
-              <span class="meta-pill">Windows 10 / 11 (64-bit)</span>
+              <span class="meta-pill">Windows 10 / 11 &amp; macOS Intel</span>
             </div>
             <h2>Tải xuống VietDroid <span class="cyan-text">1.23.12.12.16.03</span></h2>
             <p class="download-notes">
-              Mới ở bản này: thêm chế độ Chơi game 3D (6 nhân CPU, 4 GB RAM, 720p 60 Hz, tự bật tăng tốc GPU), bên cạnh 100 dòng máy Android, chế độ Siêu nhẹ 2 GB cho máy yếu và tự tải Android 14.
+              Mới ở bản này: hỗ trợ thêm macOS (chip Intel), chế độ Chơi game 3D (6 nhân CPU, 4 GB RAM, 720p 60 Hz, tự bật tăng tốc GPU), bên cạnh 100 dòng máy Android, chế độ Siêu nhẹ 2 GB cho máy yếu và tự tải Android 14.
             </p>
             <div class="download-actions">
-              <a class="btn btn-primary btn-lg" href="downloads/VietDroid-Setup-1.23.12.12.16.03.exe" download>
-                Tải VietDroid cho Windows (14.13 MB)
+              <a class="btn btn-primary btn-lg" href="downloads/VietDroid-Setup-1.23.12.12.16.03.exe" download data-download-platform="windows">
+                Tải cho Windows (14.13 MB)
+              </a>
+              <a class="btn btn-outline btn-lg" href="downloads/VietDroid-macOS-Intel-1.23.12.12.16.03.dmg" download data-download-platform="macos_intel">
+                Tải cho macOS Intel (14.51 MB)
               </a>
             </div>
           </div>
@@ -802,8 +807,8 @@
               </div>
               <ul class="release-facts">
                 <li><span>Phiên bản</span><strong>1.23.12.12.16.03</strong></li>
-                <li><span>Hệ điều hành</span><strong>Windows 10 / 11 (64-bit)</strong></li>
-                <li><span>Dung lượng bộ cài</span><strong>14.13 MB</strong></li>
+                <li><span>Hệ điều hành</span><strong>Windows 10/11 · macOS Intel</strong></li>
+                <li><span>Dung lượng bộ cài</span><strong>14.13 MB / 14.51 MB</strong></li>
                 <li><span>Chi phí</span><strong class="cyan-text">FREE FOREVER</strong></li>
                 <li><span>Cam kết</span><strong>Không quảng cáo · Sạch 100%</strong></li>
               </ul>
@@ -884,6 +889,16 @@
               <p>Với phần mềm Windows mới phát hành, Windows Defender có thể hiện thông báo kiểm tra lần đầu. Nếu bạn tải trực tiếp từ vietdroid.com, chỉ cần bấm More info → Run anyway để cài đặt bình thường.</p>
             </div>
           </div>
+
+          <div class="surface-card faq-item">
+            <button class="faq-trigger" type="button" aria-expanded="false">
+              <span>Cách mở lần đầu trên macOS Intel nếu hiện cảnh báo bảo mật?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" hidden>
+              <p>Mở tệp .dmg và kéo VietDroid vào thư mục Applications. Lần đầu mở, nếu macOS báo chưa xác minh nhà phát triển, vào Cài đặt hệ thống → Quyền riêng tư &amp; Bảo mật → bấm Vẫn mở (Open Anyway), hoặc chạy 1 dòng trong Terminal: xattr -cr /Applications/VietDroid.app.</p>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -898,8 +913,11 @@
           <div class="cta-content">
             <span class="cyan-pill">FREE FOREVER</span>
             <h2>Cài trong 30 giây.<br><span class="muted-line">Sẵn sàng chạy Android 14.</span></h2>
-            <p>Tải bộ cài Windows chính thức từ vietdroid.com — miễn phí trọn đời, tự tối ưu cho máy yếu và cập nhật tự động.</p>
-            <a class="btn btn-primary" href="downloads/VietDroid-Setup-1.23.12.12.16.03.exe" download>Tải VietDroid ngay</a>
+            <p>Tải bộ cài chính thức từ vietdroid.com — miễn phí trọn đời, tự tối ưu cho máy yếu và cập nhật tự động.</p>
+            <div class="hero-cta">
+              <a class="btn btn-primary" href="downloads/VietDroid-Setup-1.23.12.12.16.03.exe" download data-download-platform="windows">Tải cho Windows</a>
+              <a class="btn btn-outline" href="downloads/VietDroid-macOS-Intel-1.23.12.12.16.03.dmg" download data-download-platform="macos_intel">Tải cho macOS Intel</a>
+            </div>
           </div>
         </div>
       </div>
@@ -928,9 +946,9 @@
 
       <div class="footer-col">
         <h4>Tải xuống</h4>
-        <a href="downloads/VietDroid-Setup-1.23.12.12.16.03.exe" download>Bộ cài Windows 64-bit</a>
+        <a href="downloads/VietDroid-Setup-1.23.12.12.16.03.exe" download data-download-platform="windows">Bộ cài Windows 64-bit</a>
+        <a href="downloads/VietDroid-macOS-Intel-1.23.12.12.16.03.dmg" download data-download-platform="macos_intel">Bộ cài macOS (Intel)</a>
         <a href="#download">Thông tin phiên bản</a>
-        <a href="#why-vietdroid">So sánh</a>
         <a href="#faq">Câu hỏi thường gặp</a>
       </div>
 

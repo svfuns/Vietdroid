@@ -4,6 +4,7 @@
 
 - Website chính thức: https://vietdroid.com/
 - Tải xuống Windows 64-bit: https://vietdroid.com/downloads/VietDroid-Setup-1.23.12.12.16.03.exe
+- Tải xuống macOS (Intel): https://vietdroid.com/downloads/VietDroid-macOS-Intel-1.23.12.12.16.03.dmg
 - Phiên bản mới nhất: 1.23.12.12.16.03
 - Chi phí: Miễn phí trọn đời (0 VND, không gói Pro, không quảng cáo)
 - Bản quyền: © 2026 Vietdroid.com
@@ -22,7 +23,7 @@
 
 ## Yêu cầu hệ thống
 
-- Hệ điều hành: Windows 10 hoặc Windows 11 (64-bit).
+- Hệ điều hành: Windows 10 / 11 (64-bit) hoặc macOS (chip Intel).
 - Ảo hóa phần cứng: Windows Hypervisor Platform (Intel VT-x hoặc AMD-V).
 - RAM: Từ 4 GB trở lên (khuyên dùng 8 GB trở lên; máy ≤ 8 GB tự kích hoạt chế độ Siêu nhẹ 2 GB).
 - Ổ đĩa trống: Tối thiểu 6 GB để tải và cài đặt Android 14 cùng dữ liệu máy ảo.

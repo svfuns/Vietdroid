@@ -539,11 +539,26 @@
     });
   }
 
+  function setupDownloadTracking() {
+    document.querySelectorAll('[data-download-platform]').forEach(function (link) {
+      link.addEventListener('click', function () {
+        var plat = link.getAttribute('data-download-platform') || 'unknown';
+        window.dataLayer = window.dataLayer || [];
+        window.dataLayer.push({
+          event: 'download_installer',
+          download_platform: plat,
+          file_url: link.getAttribute('href') || ''
+        });
+      });
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     setupAuroras();
     setupUseCases();
     setupFaq();
     setupMobileMenu();
     setupLightbox();
+    setupDownloadTracking();
   });
 })();
