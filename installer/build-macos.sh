@@ -47,6 +47,7 @@ cd "${PROJECT_ROOT}"
   --clean \
   --onedir \
   --windowed \
+  --target-arch "${HOST_ARCH}" \
   --name VietDroid \
   --icon "${ICNS_FILE}" \
   --osx-bundle-identifier com.vietdroid.app \

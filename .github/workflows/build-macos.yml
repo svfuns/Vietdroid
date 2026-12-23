@@ -41,10 +41,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Python 3.12 with native Tk 8.6
+      - name: Install official Python 3.12 (with built-in Tk 8.6, macOS 11+ compatible)
         run: |
-          brew install python@3.12 python-tk@3.12
-          PY_BIN="$(brew --prefix python@3.12)/bin/python3.12"
+          curl -fsSL -o /tmp/python-3.12.10-macos11.pkg https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg
+          sudo installer -pkg /tmp/python-3.12.10-macos11.pkg -target /
+          rm -f /tmp/python-3.12.10-macos11.pkg
+          PY_BIN="/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12"
           echo "PYTHON_BIN=${PY_BIN}" >> "$GITHUB_ENV"
           "${PY_BIN}" -c "import tkinter, sys, platform; print(sys.version, platform.machine(), 'Tk', tkinter.TkVersion)"
           "${PY_BIN}" -m venv .venv-macos
