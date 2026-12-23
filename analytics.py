@@ -23,6 +23,8 @@ def _platform_info():
         if arch in ('arm64', 'aarch64'):
             return 'macos_arm64_app', 'VietDroid-App/1.0 (Macintosh; Apple Silicon Mac OS X)'
         return 'macos_x64_app', 'VietDroid-App/1.0 (Macintosh; Intel Mac OS X)'
+    if sys.platform.startswith('linux'):
+        return 'linux_x64_app', 'VietDroid-App/1.0 (X11; Linux x86_64)'
     return 'windows_app', 'VietDroid-App/1.0 (Windows NT 10.0; Win64; x64)'
 
 

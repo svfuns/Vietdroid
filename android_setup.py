@@ -17,7 +17,8 @@ from typing import NamedTuple
 
 IS_WINDOWS = sys.platform == 'win32'
 IS_MACOS = sys.platform == 'darwin'
-HOST_OS = 'macosx' if IS_MACOS else 'windows'
+IS_LINUX = sys.platform.startswith('linux')
+HOST_OS = 'macosx' if IS_MACOS else ('linux' if IS_LINUX else 'windows')
 HOST_ARCH = 'aarch64' if (IS_MACOS and platform.machine().lower() in ('arm64', 'aarch64')) else 'x64'
 ANDROID_ABI = 'arm64-v8a' if HOST_ARCH == 'aarch64' else 'x86_64'
 EXE_SUFFIX = '.exe' if IS_WINDOWS else ''
@@ -318,6 +319,14 @@ def _extract_archive(archive_path, target_dir, cancel_event, on_progress):
                         out_path.mkdir(parents=True, exist_ok=True)
                         continue
                     out_path.parent.mkdir(parents=True, exist_ok=True)
+                    mode = info.external_attr >> 16
+                    if not IS_WINDOWS and stat.S_ISLNK(mode):
+                        link_target = zf.read(info).decode('utf-8')
+                        if out_path.is_symlink() or out_path.exists():
+                            out_path.unlink()
+                        os.symlink(link_target, out_path)
+                        extracted_bytes += max(info.file_size, 0)
+                        continue
                     with zf.open(info, 'r') as src, out_path.open('wb') as dst:
                         while True:
                             if cancel_event.is_set():
@@ -331,10 +340,8 @@ def _extract_archive(archive_path, target_dir, cancel_event, on_progress):
                             if now - last_report >= 0.2:
                                 on_progress(min(extracted_bytes / total_bytes, 1.0))
                                 last_report = now
-                    if not IS_WINDOWS:
-                        mode = info.external_attr >> 16
-                        if mode:
-                            os.chmod(out_path, stat.S_IMODE(mode))
+                    if not IS_WINDOWS and mode:
+                        os.chmod(out_path, stat.S_IMODE(mode))
                 on_progress(1.0)
 
         if target_dir.exists():

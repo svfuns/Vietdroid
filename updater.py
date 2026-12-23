@@ -20,6 +20,8 @@ def current_platform_key():
     if sys.platform == 'darwin':
         arch = platform.machine().lower()
         return 'macos_arm64' if arch in ('arm64', 'aarch64') else 'macos_x64'
+    if sys.platform.startswith('linux'):
+        return 'linux_x64'
     return 'windows_x64'
 
 # Official VietDroid Ed25519 release signing public key (private key stays offline on build PC).
@@ -226,10 +228,24 @@ def download_update(release, target_dir, cancel_event, progress_callback):
     target_dir.mkdir(parents=True, exist_ok=True)
     safe_ver = re.sub(r'[^0-9A-Za-z._-]', '_', release.version)
     url_name = Path(urllib.parse.urlparse(release.url).path).name
-    suffix = Path(url_name).suffix.lower() if url_name else ''
-    if suffix not in ('.exe', '.dmg', '.pkg', '.zip'):
-        suffix = '.dmg' if sys.platform == 'darwin' else '.exe'
-    prefix = 'VietDroid-macOS-' if suffix == '.dmg' else 'VietDroid-Setup-'
+    lower_name = url_name.lower()
+    if lower_name.endswith('.tar.gz'):
+        suffix = '.tar.gz'
+    else:
+        suffix = Path(url_name).suffix.lower() if url_name else ''
+        if suffix not in ('.exe', '.dmg', '.pkg', '.deb', '.zip'):
+            if sys.platform == 'darwin':
+                suffix = '.dmg'
+            elif sys.platform.startswith('linux'):
+                suffix = '.tar.gz'
+            else:
+                suffix = '.exe'
+    if suffix == '.dmg':
+        prefix = 'VietDroid-macOS-'
+    elif suffix in ('.tar.gz', '.deb'):
+        prefix = 'VietDroid-Linux-'
+    else:
+        prefix = 'VietDroid-Setup-'
     final_path = target_dir / f'{prefix}{safe_ver}{suffix}'
     part_path = target_dir / f'{prefix}{safe_ver}{suffix}.part'
 

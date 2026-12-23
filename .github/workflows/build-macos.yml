@@ -1,4 +1,4 @@
-name: Build VietDroid macOS (Apple Silicon + Intel)
+name: Build VietDroid (macOS Apple Silicon, macOS Intel, Linux x64)
 
 on:
   workflow_dispatch:
@@ -18,6 +18,7 @@ on:
       - 'updater.py'
       - 'analytics.py'
       - 'installer/build-macos.sh'
+      - 'installer/build-linux.sh'
       - 'installer/make_macos_icon.py'
       - '.github/workflows/build-macos.yml'
 
@@ -70,5 +71,47 @@ jobs:
             dist-macos/VietDroid-macOS-${{ matrix.label }}-*.dmg
             dist-macos/VietDroid-macOS-${{ matrix.label }}.dmg
             dist-macos/release-${{ matrix.platform_key }}.json
+          if-no-files-found: error
+          retention-days: 30
+
+  build-linux:
+    name: Build Linux (x64 .tar.gz + .deb)
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Python 3 + Tk + PyInstaller
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk python3-venv binutils
+          python3 -c "import tkinter, sys, platform; print(sys.version, platform.machine(), 'Tk', tkinter.TkVersion)"
+          python3 -m venv .venv-linux
+          echo "VENV_PY=${PWD}/.venv-linux/bin/python" >> "$GITHUB_ENV"
+          "${PWD}/.venv-linux/bin/python" -m pip install --upgrade pip pyinstaller
+
+      - name: Verify Android SDK manifest resolution for Linux
+        run: |
+          "${VENV_PY}" -c "import android_setup; pkgs = android_setup.resolve_packages(android_setup.REQUIRED_PACKAGES); print([(p.spec.package_id, p.version, p.url) for p in pkgs])"
+
+      - name: Build VietDroid Linux (.tar.gz + .deb)
+        env:
+          PYTHON_BIN: ${{ env.VENV_PY }}
+        run: |
+          sed -i 's/\r$//' installer/build-linux.sh
+          chmod +x installer/build-linux.sh
+          ./installer/build-linux.sh "${{ inputs.version }}"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: VietDroid-Linux-x64
+          path: |
+            dist-linux/VietDroid-Linux-x64-*.tar.gz
+            dist-linux/VietDroid-Linux-x64.tar.gz
+            dist-linux/VietDroid-Linux-x64-*.deb
+            dist-linux/VietDroid-Linux-x64.deb
+            dist-linux/release-linux_x64.json
           if-no-files-found: error
           retention-days: 30

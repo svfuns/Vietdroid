@@ -23,7 +23,7 @@ from typing import NamedTuple, Optional
 from uuid import uuid4
 
 from analytics import AppAnalytics
-from android_setup import ANDROID_ABI, EXE_SUFFIX, IS_MACOS, IS_WINDOWS, SetupCancelled, install_android_sdk
+from android_setup import ANDROID_ABI, EXE_SUFFIX, IS_LINUX, IS_MACOS, IS_WINDOWS, SetupCancelled, install_android_sdk
 from boot_model import profile_ramdisk
 from radio import RadioProfile, system_with_imei
 from updater import UpdateCancelled, check_for_update, download_update
@@ -56,7 +56,7 @@ IMAGE = f'system-images/android-34/google_apis_playstore/{ANDROID_ABI}/'
 PORT_LOCK = threading.Lock()
 RESERVED_PORTS = set()
 NO_WINDOW_FLAGS = subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0
-UI_FONT_FAMILY = 'Segoe UI' if IS_WINDOWS else ('Helvetica Neue' if IS_MACOS else 'TkDefaultFont')
+UI_FONT_FAMILY = 'Segoe UI' if IS_WINDOWS else ('Helvetica Neue' if IS_MACOS else 'DejaVu Sans')
 
 if IS_WINDOWS:
     USER32 = ctypes.WinDLL('user32')
@@ -116,6 +116,54 @@ if IS_WINDOWS:
 
 
 def display_monitor(window=None):
+    if IS_LINUX:
+        desktop = Path.home() / 'Desktop'
+        apps_dir = Path.home() / '.local' / 'share' / 'applications'
+        target_dir = desktop if desktop.is_dir() else apps_dir
+        target_dir.mkdir(parents=True, exist_ok=True)
+        marker = f'# VIETDROID_MACHINE={index}'
+        target_path = target_dir / f'VietDroid - {name}.desktop'
+        owned = []
+        for folder in (desktop, apps_dir):
+            if not folder.is_dir():
+                continue
+            for candidate in folder.glob('VietDroid - *.desktop'):
+                try:
+                    if marker in candidate.read_text(encoding='utf-8', errors='ignore'):
+                        owned.append(candidate)
+                except OSError:
+                    continue
+        if not create and not owned:
+            return
+        current = next((item for item in owned if item.name == target_path.name), None)
+        if target_path.exists() and current is None:
+            raise RuntimeError('Đã có một lối tắt khác trùng tên.')
+        if current is None and owned:
+            prev_name = f'VietDroid - {previous_name}.desktop' if previous_name else None
+            current = next((item for item in owned if item.name == prev_name), owned[0])
+        if current is not None and current != target_path:
+            current.rename(current.with_name(target_path.name))
+            return
+        if current is None and create:
+            if getattr(sys, 'frozen', False):
+                exec_cmd = f'{shlex.quote(str(Path(sys.executable).resolve()))} --machine {index}'
+            else:
+                exec_cmd = f'{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve()))} --machine {index}'
+            icon_path = APP_DIR / 'VietDroid-icon.png'
+            icon_line = f'Icon={icon_path}\n' if icon_path.is_file() else ''
+            body = (
+                '[Desktop Entry]\n'
+                f'{marker}\n'
+                'Type=Application\n'
+                f'Name=VietDroid - {name}\n'
+                f'Exec={exec_cmd}\n'
+                f'{icon_line}'
+                'Terminal=false\n'
+                'Categories=Development;Utility;\n'
+            )
+            write_text(target_path, body)
+            os.chmod(target_path, 0o755)
+        return
     if not IS_WINDOWS:
         return None
     nearest_monitor = 2  # MONITOR_DEFAULTTONEAREST
@@ -127,6 +175,54 @@ def display_monitor(window=None):
 
 
 def monitor_dpi(monitor):
+    if IS_LINUX:
+        desktop = Path.home() / 'Desktop'
+        apps_dir = Path.home() / '.local' / 'share' / 'applications'
+        target_dir = desktop if desktop.is_dir() else apps_dir
+        target_dir.mkdir(parents=True, exist_ok=True)
+        marker = f'# VIETDROID_MACHINE={index}'
+        target_path = target_dir / f'VietDroid - {name}.desktop'
+        owned = []
+        for folder in (desktop, apps_dir):
+            if not folder.is_dir():
+                continue
+            for candidate in folder.glob('VietDroid - *.desktop'):
+                try:
+                    if marker in candidate.read_text(encoding='utf-8', errors='ignore'):
+                        owned.append(candidate)
+                except OSError:
+                    continue
+        if not create and not owned:
+            return
+        current = next((item for item in owned if item.name == target_path.name), None)
+        if target_path.exists() and current is None:
+            raise RuntimeError('Đã có một lối tắt khác trùng tên.')
+        if current is None and owned:
+            prev_name = f'VietDroid - {previous_name}.desktop' if previous_name else None
+            current = next((item for item in owned if item.name == prev_name), owned[0])
+        if current is not None and current != target_path:
+            current.rename(current.with_name(target_path.name))
+            return
+        if current is None and create:
+            if getattr(sys, 'frozen', False):
+                exec_cmd = f'{shlex.quote(str(Path(sys.executable).resolve()))} --machine {index}'
+            else:
+                exec_cmd = f'{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve()))} --machine {index}'
+            icon_path = APP_DIR / 'VietDroid-icon.png'
+            icon_line = f'Icon={icon_path}\n' if icon_path.is_file() else ''
+            body = (
+                '[Desktop Entry]\n'
+                f'{marker}\n'
+                'Type=Application\n'
+                f'Name=VietDroid - {name}\n'
+                f'Exec={exec_cmd}\n'
+                f'{icon_line}'
+                'Terminal=false\n'
+                'Categories=Development;Utility;\n'
+            )
+            write_text(target_path, body)
+            os.chmod(target_path, 0o755)
+        return
     if not IS_WINDOWS:
         return 96
     x, y = wintypes.UINT(), wintypes.UINT()
@@ -534,6 +630,8 @@ class Android:
         if code or '0' not in [line.strip() for line in output.splitlines()]:
             if IS_MACOS:
                 raise RuntimeError('Máy Mac chưa hỗ trợ Hypervisor.framework hoặc bản macOS quá cũ cho Android Emulator.')
+            if IS_LINUX:
+                raise RuntimeError('Máy Linux cần bật KVM (/dev/kvm). Chạy: sudo usermod -aG kvm $USER rồi đăng nhập lại.')
             raise RuntimeError('Máy cần hỗ trợ tăng tốc ảo hóa. Xem Hướng dẫn để bật Windows Hypervisor Platform.')
 
         model = DEVICE_MODELS[self.model_id]
@@ -1112,6 +1210,54 @@ def update_machine_shortcuts(index, name, *, create=False, previous_name=None):
                               f'--machine {index} >/dev/null 2>&1 &')
             script_body = f'#!/bin/bash\n{marker}\n{launch_cmd}\n'
             write_text(target_path, script_body)
+            os.chmod(target_path, 0o755)
+        return
+    if IS_LINUX:
+        desktop = Path.home() / 'Desktop'
+        apps_dir = Path.home() / '.local' / 'share' / 'applications'
+        target_dir = desktop if desktop.is_dir() else apps_dir
+        target_dir.mkdir(parents=True, exist_ok=True)
+        marker = f'# VIETDROID_MACHINE={index}'
+        target_path = target_dir / f'VietDroid - {name}.desktop'
+        owned = []
+        for folder in (desktop, apps_dir):
+            if not folder.is_dir():
+                continue
+            for candidate in folder.glob('VietDroid - *.desktop'):
+                try:
+                    if marker in candidate.read_text(encoding='utf-8', errors='ignore'):
+                        owned.append(candidate)
+                except OSError:
+                    continue
+        if not create and not owned:
+            return
+        current = next((item for item in owned if item.name == target_path.name), None)
+        if target_path.exists() and current is None:
+            raise RuntimeError('Đã có một lối tắt khác trùng tên.')
+        if current is None and owned:
+            prev_name = f'VietDroid - {previous_name}.desktop' if previous_name else None
+            current = next((item for item in owned if item.name == prev_name), owned[0])
+        if current is not None and current != target_path:
+            current.rename(current.with_name(target_path.name))
+            return
+        if current is None and create:
+            if getattr(sys, 'frozen', False):
+                exec_cmd = f'{shlex.quote(str(Path(sys.executable).resolve()))} --machine {index}'
+            else:
+                exec_cmd = f'{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve()))} --machine {index}'
+            icon_path = APP_DIR / 'VietDroid-icon.png'
+            icon_line = f'Icon={icon_path}\n' if icon_path.is_file() else ''
+            body = (
+                '[Desktop Entry]\n'
+                f'{marker}\n'
+                'Type=Application\n'
+                f'Name=VietDroid - {name}\n'
+                f'Exec={exec_cmd}\n'
+                f'{icon_line}'
+                'Terminal=false\n'
+                'Categories=Development;Utility;\n'
+            )
+            write_text(target_path, body)
             os.chmod(target_path, 0o755)
         return
     if not IS_WINDOWS:
@@ -2423,6 +2569,9 @@ class Window:
                 elif IS_MACOS:
                     status = ('Đã cài Android 14', 'Android Emulator báo máy Mac này chưa sẵn sàng tăng tốc ảo hóa.')
                     self.notice.configure(text='Đã cài Android 14 nhưng kiểm tra Hypervisor.framework chưa đạt.')
+                elif IS_LINUX:
+                    status = ('Đã cài Android 14', 'Hãy bật KVM (/dev/kvm) và chạy: sudo usermod -aG kvm $USER rồi đăng nhập lại.')
+                    self.notice.configure(text='Đã cài Android 14 nhưng tài khoản Linux chưa có quyền truy cập /dev/kvm.')
                 else:
                     status = ('Đã cài Android 14', 'Hãy bật Windows Hypervisor Platform trong Windows Features rồi khởi động lại Windows.')
                     self.notice.configure(text='Đã cài Android 14 nhưng Windows chưa bật tăng tốc ảo hóa (WHPX).')
@@ -2537,6 +2686,13 @@ class Window:
                         'Cập nhật VietDroid',
                         f'Đã tải và xác thực chữ ký số cho VietDroid {release.version}.\n\n'
                         'VietDroid sẽ đóng lại và mở tệp .dmg. Hãy kéo VietDroid vào thư mục Applications để hoàn tất nâng cấp.',
+                        parent=self.root,
+                    )
+                elif IS_LINUX:
+                    messagebox.showinfo(
+                        'Cập nhật VietDroid',
+                        f'Đã tải và xác thực chữ ký số cho VietDroid {release.version} tại:\n{installer_path}\n\n'
+                        'VietDroid sẽ đóng lại và mở thư mục chứa bản cập nhật để bạn cài đặt.',
                         parent=self.root,
                     )
                 self.close(launch_update=True)
@@ -2697,6 +2853,9 @@ class Window:
             elif IS_MACOS:
                 with contextlib.suppress(OSError):
                     subprocess.Popen(['open', str(installer)])
+            elif IS_LINUX:
+                with contextlib.suppress(OSError):
+                    subprocess.Popen(['xdg-open', str(installer.parent)])
         elif uninstaller is not None and uninstaller.exists():
             if IS_WINDOWS:
                 try:
