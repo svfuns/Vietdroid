@@ -1,0 +1,78 @@
+﻿; Script Inno Setup 6 đóng gói VietDroid cho Windows x64
+; Bản quyền © 2026 Vietdroid.com
+
+#ifndef MyAppVersion
+  #define MyAppVersion "1.23.12.12.16.01"
+#endif
+#ifndef MyAppWinVersion
+  #define MyAppWinVersion "1.23.12.12"
+#endif
+
+#define MyAppName "VietDroid"
+#define MyAppPublisher "Vietdroid.com"
+#define MyAppURL "https://vietdroid.com"
+#define MyAppCopyright "© 2026 Vietdroid.com"
+#define MyAppExeName "VietDroid.exe"
+
+[Setup]
+AppId={{7E4A6D21-9C3B-4F8A-B62E-81C4D9E2026A}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}
+AppUpdatesURL={#MyAppURL}
+AppCopyright={#MyAppCopyright}
+DefaultDirName={autopf}\{#MyAppName}
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
+LicenseFile=..\LICENSE.txt
+OutputDir=..
+OutputBaseFilename=VietDroid-Setup
+SetupIconFile=..\VietDroid.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayName={#MyAppName}
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog commandline
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+RestartApplications=no
+VersionInfoVersion={#MyAppWinVersion}
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription=Trình cài đặt VietDroid cho Windows
+VersionInfoCopyright={#MyAppCopyright}
+VersionInfoProductName={#MyAppName}
+VersionInfoProductVersion={#MyAppVersion}
+
+[Languages]
+Name: "vietnamese"; MessagesFile: "compiler:Default.isl,Vietnamese.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[Files]
+Source: "..\VietDroid.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\{#MyAppName}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "VietDroid - Trình quản lý máy ảo Android 14 ({#MyAppCopyright})"
+Name: "{autoprograms}\{#MyAppName}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"; Comment: "Gỡ cài đặt VietDroid"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; Comment: "VietDroid - Trình quản lý máy ảo Android 14 ({#MyAppCopyright})"
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--auto-setup"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--auto-setup"; Flags: nowait skipifnotsilent; Check: ShouldLaunchAfterSilentUpdate
+
+[Code]
+function ShouldLaunchAfterSilentUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:LAUNCHAFTERUPDATE|0}') <> '0';
+  if not Result then
+    Result := Pos('/LAUNCHAFTERUPDATE', Uppercase(GetCmdTail)) > 0;
+end;

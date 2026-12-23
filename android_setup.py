@@ -1,0 +1,430 @@
+import hashlib
+import os
+import platform
+import shutil
+import stat
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+from typing import NamedTuple
+
+
+IS_WINDOWS = sys.platform == 'win32'
+IS_MACOS = sys.platform == 'darwin'
+HOST_OS = 'macosx' if IS_MACOS else 'windows'
+HOST_ARCH = 'aarch64' if (IS_MACOS and platform.machine().lower() in ('arm64', 'aarch64')) else 'x64'
+ANDROID_ABI = 'arm64-v8a' if HOST_ARCH == 'aarch64' else 'x86_64'
+EXE_SUFFIX = '.exe' if IS_WINDOWS else ''
+
+REPOSITORY_XML = 'https://dl.google.com/android/repository/repository2-3.xml'
+PLAYSTORE_SYSIMG_XML = 'https://dl.google.com/android/repository/sys-img/google_apis_playstore/sys-img2-3.xml'
+USER_AGENT = 'VietDroid/1.0'
+MIN_FREE_BYTES_FULL = 6 * 1024 * 1024 * 1024  # 6 GiB needed to download + extract Android 14 image safely
+
+
+class SetupCancelled(Exception):
+    pass
+
+
+class PackageSpec(NamedTuple):
+    package_id: str
+    label: str
+    manifest_url: str
+    target_rel: str
+    check_rel: str
+    extra_space_bytes: int
+
+
+REQUIRED_PACKAGES = (
+    PackageSpec(
+        'platform-tools',
+        'Platform-Tools (ADB)',
+        REPOSITORY_XML,
+        'platform-tools',
+        f'platform-tools/adb{EXE_SUFFIX}',
+        40 * 1024 * 1024,
+    ),
+    PackageSpec(
+        'emulator',
+        'Android Emulator',
+        REPOSITORY_XML,
+        'emulator',
+        f'emulator/emulator{EXE_SUFFIX}',
+        1200 * 1024 * 1024,
+    ),
+    PackageSpec(
+        f'system-images;android-34;google_apis_playstore;{ANDROID_ABI}',
+        f'Ảnh Android 14 Google Play ({ANDROID_ABI})',
+        PLAYSTORE_SYSIMG_XML,
+        f'system-images/android-34/google_apis_playstore/{ANDROID_ABI}',
+        f'system-images/android-34/google_apis_playstore/{ANDROID_ABI}/system.img',
+        4600 * 1024 * 1024,
+    ),
+)
+
+
+class ResolvedPackage(NamedTuple):
+    spec: PackageSpec
+    version: str
+    url: str
+    size: int
+    sha1: str
+
+
+def _parse_revision(element):
+    if element is None:
+        return (0, 0, 0)
+    values = []
+    for tag in ('major', 'minor', 'micro'):
+        text = element.findtext(tag)
+        values.append(int(text) if text and text.isdigit() else 0)
+    return tuple(values)
+
+
+def _format_mb(byte_count):
+    return f'{byte_count / (1024 * 1024):,.0f}'.replace(',', '.')
+
+
+def missing_packages(sdk_dir):
+    root = Path(sdk_dir)
+    return [spec for spec in REQUIRED_PACKAGES if not (root / spec.check_rel).is_file()]
+
+
+def choose_install_sdk(preferred):
+    preferred = Path(preferred)
+    if ((preferred / 'emulator' / f'emulator{EXE_SUFFIX}').is_file()
+            or (preferred / 'platform-tools' / f'adb{EXE_SUFFIX}').is_file()):
+        return preferred
+    try:
+        probe = preferred if preferred.exists() else preferred.anchor
+        free = shutil.disk_usage(probe).free
+    except OSError:
+        free = MIN_FREE_BYTES_FULL
+    if free >= MIN_FREE_BYTES_FULL:
+        return preferred
+    if IS_WINDOWS:
+        alt_drive = Path('D:/')
+        if alt_drive.is_dir():
+            try:
+                if shutil.disk_usage(alt_drive).free >= MIN_FREE_BYTES_FULL:
+                    return Path('D:/VietDroid-SDK')
+            except OSError:
+                pass
+    return preferred
+
+
+def resolve_packages(specs, timeout=25, target_os=HOST_OS, target_arch=HOST_ARCH):
+    manifests = {}
+    for spec in specs:
+        if spec.manifest_url not in manifests:
+            request = urllib.request.Request(spec.manifest_url, headers={'User-Agent': USER_AGENT})
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                manifests[spec.manifest_url] = ET.fromstring(response.read())
+
+    resolved = []
+    for spec in specs:
+        root = manifests[spec.manifest_url]
+        candidates = []
+        for pkg in root.findall('.//remotePackage'):
+            if pkg.attrib.get('path') != spec.package_id:
+                continue
+            channel_el = pkg.find('channelRef')
+            channel = channel_el.attrib.get('ref', '') if channel_el is not None else ''
+            revision = _parse_revision(pkg.find('revision'))
+            for archive in pkg.findall('.//archive'):
+                host_os = archive.findtext('host-os')
+                if host_os not in (None, target_os):
+                    continue
+                host_arch = archive.findtext('host-arch')
+                if host_arch is not None and host_arch != target_arch:
+                    continue
+                complete = archive.find('complete')
+                if complete is None:
+                    continue
+                raw_url = complete.findtext('url')
+                size_text = complete.findtext('size')
+                checksum = (complete.findtext('checksum') or '').strip().lower()
+                if not raw_url or not size_text or not size_text.isdigit():
+                    continue
+                url = urllib.parse.urljoin(spec.manifest_url, raw_url)
+                # Prefer channel-0 (Stable), then exact host-arch match, then highest revision.
+                arch_match = 1 if host_arch == target_arch else 0
+                priority = (1 if channel == 'channel-0' else 0, arch_match, revision)
+                version = '.'.join(str(part) for part in revision if part) or str(revision[0])
+                candidates.append((priority, ResolvedPackage(spec, version, url, int(size_text), checksum)))
+        if not candidates:
+            raise RuntimeError(f'Không tìm thấy gói {spec.label} từ máy chủ Google Android SDK.')
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        resolved.append(candidates[0][1])
+    return resolved
+
+
+def _verify_sha1(path, expected_sha1, cancel_event):
+    if not expected_sha1:
+        return True
+    digest = hashlib.sha1()
+    with path.open('rb') as handle:
+        while True:
+            if cancel_event.is_set():
+                raise SetupCancelled()
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest().lower() == expected_sha1
+
+
+def _download_file(pkg, destination, cancel_event, on_progress):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    for attempt in range(2):
+        existing = destination.stat().st_size if destination.is_file() else 0
+        if existing > pkg.size:
+            destination.unlink(missing_ok=True)
+            existing = 0
+
+        if existing < pkg.size:
+            headers = {'User-Agent': USER_AGENT}
+            if existing > 0:
+                headers['Range'] = f'bytes={existing}-'
+            request = urllib.request.Request(pkg.url, headers=headers)
+            try:
+                response = urllib.request.urlopen(request, timeout=30)
+            except urllib.error.HTTPError as error:
+                if error.code == 416 and existing > 0:
+                    destination.unlink(missing_ok=True)
+                    existing = 0
+                    request = urllib.request.Request(pkg.url, headers={'User-Agent': USER_AGENT})
+                    response = urllib.request.urlopen(request, timeout=30)
+                else:
+                    raise
+            with response:
+                status = getattr(response, 'status', 200)
+                mode = 'ab' if status == 206 and existing > 0 else 'wb'
+                downloaded = existing if mode == 'ab' else 0
+                started = time.monotonic()
+                session_bytes = 0
+                last_report = 0.0
+                with destination.open(mode) as out:
+                    while True:
+                        if cancel_event.is_set():
+                            raise SetupCancelled()
+                        chunk = response.read(256 * 1024)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        downloaded += len(chunk)
+                        session_bytes += len(chunk)
+                        now = time.monotonic()
+                        if now - last_report >= 0.2 or downloaded >= pkg.size:
+                            elapsed = max(now - started, 0.05)
+                            speed_mb = (session_bytes / (1024 * 1024)) / elapsed
+                            on_progress(downloaded, pkg.size, speed_mb)
+                            last_report = now
+
+        on_progress(pkg.size, pkg.size, None)
+        if _verify_sha1(destination, pkg.sha1, cancel_event):
+            return
+        destination.unlink(missing_ok=True)
+        if attempt == 1:
+            raise RuntimeError(f'Tệp tải về cho {pkg.spec.label} bị lỗi kiểm tra SHA-1. Hãy thử tải lại.')
+
+
+def _extract_archive_macos(archive_path, staging_dir, cancel_event, on_progress):
+    # Use macOS ditto so Qt frameworks, dylib symlinks, and executable bits are preserved faithfully.
+    raw_dir = staging_dir.parent / (staging_dir.name + '.raw')
+    if raw_dir.exists():
+        shutil.rmtree(raw_dir)
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        proc = subprocess.Popen(
+            ['/usr/bin/ditto', '-x', '-k', str(archive_path), str(raw_dir)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+        progress = 0.1
+        while proc.poll() is None:
+            if cancel_event.is_set():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                raise SetupCancelled()
+            progress = min(progress + 0.04, 0.92)
+            on_progress(progress)
+            time.sleep(0.2)
+        if proc.returncode != 0:
+            err = proc.stderr.read().decode('utf-8', 'replace').strip() if proc.stderr else ''
+            raise RuntimeError(f'Không thể giải nén gói SDK trên macOS ({err or proc.returncode}).')
+        entries = [item for item in raw_dir.iterdir() if item.name != '__MACOSX']
+        if len(entries) == 1 and entries[0].is_dir():
+            if staging_dir.exists():
+                shutil.rmtree(staging_dir)
+            entries[0].replace(staging_dir)
+        else:
+            if staging_dir.exists():
+                shutil.rmtree(staging_dir)
+            raw_dir.replace(staging_dir)
+            raw_dir = None
+        on_progress(1.0)
+    finally:
+        if raw_dir is not None and raw_dir.exists():
+            shutil.rmtree(raw_dir, ignore_errors=True)
+
+
+def _extract_archive(archive_path, target_dir, cancel_event, on_progress):
+    staging_dir = target_dir.parent / (target_dir.name + '.staging')
+    if staging_dir.exists():
+        shutil.rmtree(staging_dir)
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    staging_root = staging_dir.resolve()
+    try:
+        if IS_MACOS and Path('/usr/bin/ditto').is_file():
+            _extract_archive_macos(archive_path, staging_dir, cancel_event, on_progress)
+        else:
+            with zipfile.ZipFile(archive_path, 'r') as zf:
+                infos = zf.infolist()
+                non_empty = [info.filename.replace('\\', '/').lstrip('/') for info in infos if info.filename.strip('/')]
+                top_parts = {name.split('/', 1)[0] for name in non_empty if '/' in name}
+                strip_prefix = (next(iter(top_parts)) + '/') if len(top_parts) == 1 and all(
+                    name == next(iter(top_parts)) or name.startswith(next(iter(top_parts)) + '/')
+                    for name in non_empty
+                ) else ''
+
+                total_bytes = sum(max(info.file_size, 0) for info in infos) or 1
+                extracted_bytes = 0
+                last_report = 0.0
+
+                for info in infos:
+                    if cancel_event.is_set():
+                        raise SetupCancelled()
+                    rel = info.filename.replace('\\', '/').lstrip('/')
+                    if strip_prefix:
+                        if rel == strip_prefix.rstrip('/'):
+                            continue
+                        if rel.startswith(strip_prefix):
+                            rel = rel[len(strip_prefix):]
+                    if not rel:
+                        continue
+                    out_path = (staging_dir / rel).resolve()
+                    if out_path != staging_root and staging_root not in out_path.parents:
+                        raise RuntimeError('Gói tải về chứa đường dẫn không hợp lệ.')
+                    if info.is_dir():
+                        out_path.mkdir(parents=True, exist_ok=True)
+                        continue
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info, 'r') as src, out_path.open('wb') as dst:
+                        while True:
+                            if cancel_event.is_set():
+                                raise SetupCancelled()
+                            buf = src.read(512 * 1024)
+                            if not buf:
+                                break
+                            dst.write(buf)
+                            extracted_bytes += len(buf)
+                            now = time.monotonic()
+                            if now - last_report >= 0.2:
+                                on_progress(min(extracted_bytes / total_bytes, 1.0))
+                                last_report = now
+                    if not IS_WINDOWS:
+                        mode = info.external_attr >> 16
+                        if mode:
+                            os.chmod(out_path, stat.S_IMODE(mode))
+                on_progress(1.0)
+
+        if target_dir.exists():
+            backup = target_dir.parent / (target_dir.name + '.old')
+            if backup.exists():
+                shutil.rmtree(backup)
+            target_dir.replace(backup)
+            try:
+                staging_dir.replace(target_dir)
+            except BaseException:
+                backup.replace(target_dir)
+                raise
+            shutil.rmtree(backup, ignore_errors=True)
+        else:
+            target_dir.parent.mkdir(parents=True, exist_ok=True)
+            staging_dir.replace(target_dir)
+    except BaseException:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
+
+
+def install_android_sdk(sdk_dir, cancel_event, progress_callback):
+    sdk_dir = choose_install_sdk(sdk_dir)
+    needed = missing_packages(sdk_dir)
+    if not needed:
+        (sdk_dir / 'platforms').mkdir(parents=True, exist_ok=True)
+        progress_callback('Android 14 đã sẵn sàng', 'Đã có đủ Android Emulator, Platform-Tools và Android 14.', 1.0)
+        return sdk_dir
+
+    progress_callback('Đang kiểm tra gói Android 14', 'Đang kết nối máy chủ Google Android SDK…', 0.02)
+    resolved = resolve_packages(needed)
+
+    # Check free disk space for download + extraction.
+    sdk_dir.mkdir(parents=True, exist_ok=True)
+    needed_space = sum(pkg.size + pkg.spec.extra_space_bytes for pkg in resolved)
+    downloads_dir = sdk_dir / '.vietdroid-downloads'
+    existing_parts = sum(
+        (downloads_dir / (Path(urllib.parse.urlparse(pkg.url).path).name + '.part')).stat().st_size
+        for pkg in resolved
+        if (downloads_dir / (Path(urllib.parse.urlparse(pkg.url).path).name + '.part')).is_file()
+    )
+    required_free = max(needed_space - existing_parts, 512 * 1024 * 1024)
+    free_bytes = shutil.disk_usage(sdk_dir).free
+    if free_bytes < required_free:
+        need_gb = required_free / (1024 ** 3)
+        free_gb = free_bytes / (1024 ** 3)
+        raise RuntimeError(
+            f'Ổ {sdk_dir.anchor} còn trống {free_gb:.1f} GB, cần khoảng {need_gb:.1f} GB để tải và cài Android 14.'
+        )
+
+    total_weight = sum(pkg.size for pkg in resolved) or 1
+    completed_weight = 0
+
+    for pkg in resolved:
+        if cancel_event.is_set():
+            raise SetupCancelled()
+        filename = Path(urllib.parse.urlparse(pkg.url).path).name
+        part_path = downloads_dir / (filename + '.part')
+        pkg_share = pkg.size / total_weight
+        pkg_base = 0.03 + 0.96 * (completed_weight / total_weight)
+
+        def report_download(done, size, speed_mb):
+            pkg_frac = min(done / max(size, 1), 1.0)
+            overall = min(pkg_base + 0.96 * pkg_share * 0.75 * pkg_frac, 0.99)
+            pct = int(round(overall * 100))
+            if speed_mb is None:
+                detail = f'Đang kiểm tra toàn vẹn {pkg.spec.label} ({_format_mb(size)} MB)…'
+            else:
+                detail = f'{pkg.spec.label}: {_format_mb(done)} / {_format_mb(size)} MB · {speed_mb:.1f} MB/s'
+            progress_callback(f'Đang tải Android 14 ({pct}%)', detail, overall)
+
+        _download_file(pkg, part_path, cancel_event, report_download)
+
+        target_dir = sdk_dir / pkg.spec.target_rel
+
+        def report_extract(extract_fraction):
+            overall = min(pkg_base + 0.96 * pkg_share * (0.75 + 0.25 * extract_fraction), 0.99)
+            pct = int(round(overall * 100))
+            detail = f'Đang giải nén {pkg.spec.label} ({int(round(extract_fraction * 100))}%)…'
+            progress_callback(f'Đang cài Android 14 ({pct}%)', detail, overall)
+
+        _extract_archive(part_path, target_dir, cancel_event, report_extract)
+        part_path.unlink(missing_ok=True)
+        completed_weight += pkg.size
+
+    (sdk_dir / 'platforms').mkdir(parents=True, exist_ok=True)
+    if downloads_dir.is_dir():
+        try:
+            downloads_dir.rmdir()
+        except OSError:
+            pass
+    progress_callback('Android 14 đã sẵn sàng', 'Đã cài xong Android Emulator, Platform-Tools và ảnh Android 14.', 1.0)
+    return sdk_dir

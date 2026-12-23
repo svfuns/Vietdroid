@@ -1,0 +1,74 @@
+name: Build VietDroid macOS (Apple Silicon + Intel)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional version override (leave blank to read APP_VERSION from VietDroid.pyw)'
+        required: false
+        default: ''
+  push:
+    branches:
+      - main
+    paths:
+      - 'VietDroid.pyw'
+      - 'android_setup.py'
+      - 'boot_model.py'
+      - 'radio.py'
+      - 'updater.py'
+      - 'analytics.py'
+      - 'installer/build-macos.sh'
+      - 'installer/make_macos_icon.py'
+      - '.github/workflows/build-macos.yml'
+
+jobs:
+  build-macos:
+    name: Build macOS (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: AppleSilicon
+            os: macos-15
+            platform_key: macos_arm64
+          - label: Intel
+            os: macos-15-intel
+            platform_key: macos_x64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Python 3.12 with native Tk 8.6
+        run: |
+          brew install python@3.12 python-tk@3.12
+          PY_BIN="$(brew --prefix python@3.12)/bin/python3.12"
+          echo "PYTHON_BIN=${PY_BIN}" >> "$GITHUB_ENV"
+          "${PY_BIN}" -c "import tkinter, sys, platform; print(sys.version, platform.machine(), 'Tk', tkinter.TkVersion)"
+          "${PY_BIN}" -m venv .venv-macos
+          echo "VENV_PY=${PWD}/.venv-macos/bin/python" >> "$GITHUB_ENV"
+          "${PWD}/.venv-macos/bin/python" -m pip install --upgrade pip pyinstaller
+
+      - name: Verify Android SDK manifest resolution for macOS
+        run: |
+          "${VENV_PY}" -c "import android_setup; pkgs = android_setup.resolve_packages(android_setup.REQUIRED_PACKAGES); print([(p.spec.package_id, p.version, p.url) for p in pkgs])"
+
+      - name: Build VietDroid.app and .dmg (${{ matrix.label }})
+        env:
+          PYTHON_BIN: ${{ env.VENV_PY }}
+        run: |
+          sed -i '' 's/\r$//' installer/build-macos.sh
+          chmod +x installer/build-macos.sh
+          ./installer/build-macos.sh "${{ inputs.version }}"
+
+      - name: Upload macOS DMG artifact (${{ matrix.label }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: VietDroid-macOS-${{ matrix.label }}
+          path: |
+            dist-macos/VietDroid-macOS-${{ matrix.label }}-*.dmg
+            dist-macos/VietDroid-macOS-${{ matrix.label }}.dmg
+            dist-macos/release-${{ matrix.platform_key }}.json
+          if-no-files-found: error
+          retention-days: 30

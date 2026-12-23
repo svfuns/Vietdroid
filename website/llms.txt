@@ -1,0 +1,34 @@
+# VietDroid
+
+> VietDroid là phần mềm giả lập và quản lý máy ảo Android 14 có sẵn CH Play gọn nhẹ cho Windows 10 và Windows 11 (64-bit), hoàn toàn miễn phí trọn đời (FREE FOREVER) và không chứa quảng cáo.
+
+- Website chính thức: https://vietdroid.com/
+- Tải xuống Windows 64-bit: https://vietdroid.com/downloads/VietDroid-Setup-1.23.12.12.16.03.exe
+- Phiên bản mới nhất: 1.23.12.12.16.03
+- Chi phí: Miễn phí trọn đời (0 VND, không gói Pro, không quảng cáo)
+- Bản quyền: © 2026 Vietdroid.com
+
+## Tính năng chính
+
+- **Android 14 có sẵn CH Play**: Cài ứng dụng trực tiếp từ Google Play Store hoặc cài tệp APK từ máy tính Windows.
+- **100 dòng điện thoại Android**: Hỗ trợ mô phỏng 100 mẫu máy phổ biến từ Google Pixel, Samsung Galaxy, Xiaomi, Redmi, POCO, OPPO, vivo, iQOO, OnePlus, realme, Sony, ASUS, Motorola, Nothing và HONOR; có ô tìm nhanh theo tên hoặc hãng.
+- **Nhiều hồ sơ máy ảo độc lập**: Mỗi máy có tài khoản, ứng dụng, nơi lưu trữ và thông số thiết bị tách biệt, dùng chung bộ cài nền Android 14 để tiết kiệm ổ đĩa.
+- **3 chế độ hiệu năng linh hoạt**:
+  - **Siêu nhẹ**: 2 nhân CPU, 2 GB RAM, lưu trạng thái mở nhanh — tự động chọn mặc định trên máy Windows RAM ≤ 8 GB hoặc CPU ≤ 4 luồng.
+  - **Mượt**: 4 nhân CPU, 3 GB RAM, 45 Hz — cân bằng cho nhu cầu dùng hằng ngày.
+  - **Chơi game**: 6 nhân CPU, 4 GB RAM, màn hình 720p, 60 Hz, phân vùng 8 GB, tự bật tăng tốc GPU của máy cho game 3D.
+- **Tự động tải & cài Android 14**: Không cần cài thêm công cụ lập trình. Sau khi chạy bộ cài 14 MB, VietDroid tự tải hệ điều hành Android 14 chính chủ (hỗ trợ tạm dừng và tải tiếp nếu rớt mạng).
+- **Tiện ích quản lý gọn nhẹ**: Ghim lối tắt từng máy ảo ra Desktop, đổi tên bằng phím F2, tự động kiểm tra và cập nhật phiên bản mới, gỡ cài đặt an toàn không làm mất dữ liệu máy ảo.
+
+## Yêu cầu hệ thống
+
+- Hệ điều hành: Windows 10 hoặc Windows 11 (64-bit).
+- Ảo hóa phần cứng: Windows Hypervisor Platform (Intel VT-x hoặc AMD-V).
+- RAM: Từ 4 GB trở lên (khuyên dùng 8 GB trở lên; máy ≤ 8 GB tự kích hoạt chế độ Siêu nhẹ 2 GB).
+- Ổ đĩa trống: Tối thiểu 6 GB để tải và cài đặt Android 14 cùng dữ liệu máy ảo.
+
+## Câu hỏi thường gặp
+
+- **VietDroid có mất phí hoặc có quảng cáo không?** Không. VietDroid miễn phí trọn đời (FREE FOREVER), không quảng cáo và không cài kèm phần mềm rác.
+- **Máy RAM 8 GB có chạy được không?** Có. VietDroid tự nhận diện máy cấu hình thấp và chọn sẵn chế độ Siêu nhẹ 2 GB RAM kèm mở nhanh.
+- **Cập nhật hoặc gỡ cài đặt có làm mất máy ảo đang dùng không?** Không. Dữ liệu máy ảo được lưu riêng biệt và luôn được bảo toàn.

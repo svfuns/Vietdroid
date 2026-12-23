@@ -1,0 +1,11 @@
+{
+    "version": "1.23.12.12.16.03",
+    "url": "https://vietdroid.com/downloads/VietDroid-Setup-1.23.12.12.16.03.exe",
+    "latest_url": "https://vietdroid.com/downloads/VietDroid-Setup.exe",
+    "sha256": "c98eaf37a88e569974378e9f8777cd269549d9590f8786a1825901f420804364",
+    "size_bytes": 14820390,
+    "released": "2026-12-23",
+    "notes": "Nâng cấp bảo mật tự động cập nhật bằng chữ ký số Ed25519 chống giả mạo gói cài đặt.",
+    "mandatory": false,
+    "signature": "eee5644f0ddda8c7cef8b38717a8c56c7ee207b44e44cd04e6d7251c7ce0effe117792a8898ca99907875fb4243d5ed2e4c4910e2d41e22043387d94d2269603"
+}

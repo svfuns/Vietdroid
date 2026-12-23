@@ -1,0 +1,2781 @@
+import contextlib
+import ctypes
+import json
+import math
+import os
+import platform
+import re
+import shlex
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tkinter import filedialog, font, messagebox, ttk
+from typing import NamedTuple, Optional
+from uuid import uuid4
+
+from analytics import AppAnalytics
+from android_setup import ANDROID_ABI, EXE_SUFFIX, IS_MACOS, IS_WINDOWS, SetupCancelled, install_android_sdk
+from boot_model import profile_ramdisk
+from radio import RadioProfile, system_with_imei
+from updater import UpdateCancelled, check_for_update, download_update
+
+if IS_WINDOWS:
+    import msvcrt
+    from ctypes import wintypes
+else:
+    import fcntl
+
+
+APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
+APP_VERSION = '1.23.12.12.16.03'
+APP_COPYRIGHT = '© 2026 Vietdroid.com'
+CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
+if IS_WINDOWS:
+    DATA = Path(os.environ['LOCALAPPDATA']) / 'VietDroid'
+    DEFAULT_NEW_AVDS = Path('D:/VietDroid-AVD')
+elif IS_MACOS:
+    DATA = Path.home() / 'Library' / 'Application Support' / 'VietDroid'
+    DEFAULT_NEW_AVDS = Path.home() / 'VietDroid-AVD'
+else:
+    DATA = Path.home() / '.local' / 'share' / 'VietDroid'
+    DEFAULT_NEW_AVDS = Path.home() / 'VietDroid-AVD'
+SDK_PATH = DATA / 'sdk-path.txt'
+MACHINES = DATA / 'machines.json'
+LAUNCH_REQUEST = DATA / 'launch-request.txt'
+AVDS = DATA / 'avd'
+IMAGE = f'system-images/android-34/google_apis_playstore/{ANDROID_ABI}/'
+PORT_LOCK = threading.Lock()
+RESERVED_PORTS = set()
+NO_WINDOW_FLAGS = subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0
+UI_FONT_FAMILY = 'Segoe UI' if IS_WINDOWS else ('Helvetica Neue' if IS_MACOS else 'TkDefaultFont')
+
+if IS_WINDOWS:
+    USER32 = ctypes.WinDLL('user32')
+    USER32.FindWindowW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
+    USER32.FindWindowW.restype = wintypes.HWND
+    USER32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    USER32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    USER32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    USER32.SetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPCWSTR)
+    USER32.MonitorFromPoint.argtypes = (wintypes.POINT, wintypes.DWORD)
+    USER32.MonitorFromPoint.restype = wintypes.HMONITOR
+    USER32.MonitorFromWindow.argtypes = (wintypes.HWND, wintypes.DWORD)
+    USER32.MonitorFromWindow.restype = wintypes.HMONITOR
+    USER32.GetMonitorInfoW.argtypes = (wintypes.HMONITOR, ctypes.c_void_p)
+    USER32.GetDpiForWindow.argtypes = (wintypes.HWND,)
+    USER32.IsHungAppWindow.argtypes = (wintypes.HWND,)
+    SHCORE = ctypes.WinDLL('shcore')
+    SHCORE.GetDpiForMonitor.argtypes = (wintypes.HMONITOR, ctypes.c_int,
+                                        ctypes.POINTER(wintypes.UINT), ctypes.POINTER(wintypes.UINT))
+else:
+    USER32 = None
+    SHCORE = None
+
+PAGE = '#0D1728'
+BANNER = '#121E31'
+CARD = '#1B2A42'
+CARD_BORDER = '#324968'
+TEXT = '#EEF5FF'
+MUTED = '#A8BCD7'
+ART_DPIS = (96, 120, 144, 168, 192, 216, 240, 288)
+ART_ICONS = ('sdk', 'book', 'log', 'trash', 'plus', 'start', 'stop', 'play', 'apk', 'restart', 'pencil')
+MAX_MACHINE_NAME = 40
+
+
+def machine_name(value):
+    if not isinstance(value, str):
+        return None
+    name = unicodedata.normalize('NFC', value.strip())
+    if not 1 <= len(name) <= MAX_MACHINE_NAME or name.endswith('.'):
+        return None
+    if any(char in '<>:"/\\|?*' or unicodedata.category(char) in {'Cc', 'Cs'} for char in name):
+        return None
+    return name
+
+
+class SimpleRect(NamedTuple):
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+
+if IS_WINDOWS:
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [('size', wintypes.DWORD), ('monitor', wintypes.RECT),
+                    ('work', wintypes.RECT), ('flags', wintypes.DWORD)]
+
+
+def display_monitor(window=None):
+    if not IS_WINDOWS:
+        return None
+    nearest_monitor = 2  # MONITOR_DEFAULTTONEAREST
+    if window is not None:
+        return USER32.MonitorFromWindow(window, nearest_monitor)
+    cursor = wintypes.POINT()
+    USER32.GetCursorPos(ctypes.byref(cursor))
+    return USER32.MonitorFromPoint(cursor, nearest_monitor)
+
+
+def monitor_dpi(monitor):
+    if not IS_WINDOWS:
+        return 96
+    x, y = wintypes.UINT(), wintypes.UINT()
+    if SHCORE.GetDpiForMonitor(monitor, 0, ctypes.byref(x), ctypes.byref(y)) == 0:
+        return y.value
+    return USER32.GetDpiForSystem() or 96
+
+
+def monitor_work_area(root, monitor):
+    if IS_WINDOWS:
+        info = MonitorInfo(ctypes.sizeof(MonitorInfo))
+        if USER32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return info.work
+        return wintypes.RECT(0, 0, root.winfo_screenwidth(), root.winfo_screenheight())
+    top_margin = 28 if IS_MACOS else 0
+    return SimpleRect(0, top_margin, root.winfo_screenwidth(), root.winfo_screenheight())
+
+
+def centered_position(area, width, height):
+    return (area.left + max(0, (area.right - area.left - width) // 2),
+            area.top + max(0, (area.bottom - area.top - height) // 2))
+
+
+if IS_WINDOWS:
+    class MemoryStatusEx(ctypes.Structure):
+        _fields_ = [
+            ('dwLength', wintypes.DWORD),
+            ('dwMemoryLoad', wintypes.DWORD),
+            ('ullTotalPhys', ctypes.c_ulonglong),
+            ('ullAvailPhys', ctypes.c_ulonglong),
+            ('ullTotalPageFile', ctypes.c_ulonglong),
+            ('ullAvailPageFile', ctypes.c_ulonglong),
+            ('ullTotalVirtual', ctypes.c_ulonglong),
+            ('ullAvailVirtual', ctypes.c_ulonglong),
+            ('ullAvailExtendedVirtual', ctypes.c_ulonglong),
+        ]
+
+
+def host_memory_mb():
+    if IS_WINDOWS:
+        status = MemoryStatusEx()
+        status.dwLength = ctypes.sizeof(MemoryStatusEx)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return status.ullTotalPhys // (1024 * 1024)
+        return 0
+    if IS_MACOS:
+        try:
+            out = subprocess.check_output(['/usr/sbin/sysctl', '-n', 'hw.memsize'], text=True, timeout=3).strip()
+            if out.isdigit():
+                return int(out) // (1024 * 1024)
+        except Exception:
+            return 0
+    try:
+        pages = os.sysconf('SC_PHYS_PAGES')
+        page_size = os.sysconf('SC_PAGE_SIZE')
+        if pages > 0 and page_size > 0:
+            return (pages * page_size) // (1024 * 1024)
+    except Exception:
+        pass
+    return 0
+
+
+def is_weak_host():
+    ram_mb = host_memory_mb()
+    cores = os.cpu_count() or 0
+    return (0 < ram_mb <= 8704) or (0 < cores <= 4)
+
+
+def recommended_profile():
+    return 'Siêu nhẹ' if is_weak_host() else 'Mượt'
+
+
+class Profile(NamedTuple):
+    cores: int
+    memory: int
+    width: int
+    max_density: int
+    max_refresh_rate: int
+    audio: bool
+    quick_boot: bool
+
+
+PROFILES = {
+    'Mượt': Profile(4, 3072, 480, 214, 45, True, False),
+    'Chơi game': Profile(6, 4096, 720, 320, 60, True, False),
+    'Siêu nhẹ': Profile(2, 2048, 360, 160, 30, False, True),
+}
+GRAPHICS = {
+    'Tự động': 'auto', 'GPU của máy': 'host',
+    'Tương thích (OpenGL)': 'opengl', 'Kết xuất bằng CPU': 'software',
+}
+
+
+class DeviceModel(NamedTuple):
+    name: str
+    width: int
+    height: int
+    diagonal: float
+    max_refresh_rate: int
+    code: str = ''
+    manufacturer: str = 'Google'
+    barometer: bool = True
+    cpu_cores: int = 8
+    cellular_speed: str = 'full'
+
+    @property
+    def label(self):
+        return f'{self.name} · {self.code}' if self.code else self.name
+
+    @property
+    def android_model(self):
+        return self.code or self.name
+
+
+class DisplaySettings(NamedTuple):
+    width: int
+    height: int
+    density: int
+    refresh_rate: int
+
+
+DEFAULT_MODEL = 'pixel_2'
+DEVICE_MODELS = {
+    # Google Pixel (15)
+    'pixel_2': DeviceModel('Pixel 2', 1080, 1920, 5.0, 60, cellular_speed='lte'),
+    'pixel_4a': DeviceModel('Pixel 4a', 1080, 2340, 5.8, 60, cellular_speed='lte'),
+    'pixel_5': DeviceModel('Pixel 5', 1080, 2340, 6.0, 90),
+    'pixel_6': DeviceModel('Pixel 6', 1080, 2400, 6.4, 90),
+    'pixel_6a': DeviceModel('Pixel 6a', 1080, 2400, 6.1, 60),
+    'pixel_6_pro': DeviceModel('Pixel 6 Pro', 1440, 3120, 6.7, 120),
+    'pixel_7': DeviceModel('Pixel 7', 1080, 2400, 6.3, 90),
+    'pixel_7a': DeviceModel('Pixel 7a', 1080, 2400, 6.1, 90),
+    'pixel_7_pro': DeviceModel('Pixel 7 Pro', 1440, 3120, 6.7, 120),
+    'pixel_8': DeviceModel('Pixel 8', 1080, 2400, 6.2, 120, cpu_cores=9),
+    'pixel_8a': DeviceModel('Pixel 8a', 1080, 2400, 6.1, 120, cpu_cores=9),
+    'pixel_8_pro': DeviceModel('Pixel 8 Pro', 1344, 2992, 6.7, 120, cpu_cores=9),
+    'pixel_9': DeviceModel('Pixel 9', 1080, 2424, 6.3, 120),
+    'pixel_9_pro': DeviceModel('Pixel 9 Pro', 1280, 2856, 6.3, 120),
+    'pixel_9_pro_xl': DeviceModel('Pixel 9 Pro XL', 1344, 2992, 6.8, 120),
+    # Samsung Galaxy (30)
+    'galaxy_note10_plus': DeviceModel('Galaxy Note10+', 1440, 3040, 6.8, 60, 'SM-N975F', 'samsung',
+                                      cellular_speed='lte'),
+    'galaxy_note20': DeviceModel('Galaxy Note20', 1080, 2400, 6.7, 60, 'SM-N980F', 'samsung', cellular_speed='lte'),
+    'galaxy_note20_ultra_5g': DeviceModel('Galaxy Note20 Ultra 5G', 1440, 3088, 6.9, 120, 'SM-N986B', 'samsung'),
+    'galaxy_s20': DeviceModel('Galaxy S20', 1440, 3200, 6.2, 120, 'SM-G980F', 'samsung', cellular_speed='lte'),
+    'galaxy_s20_fe': DeviceModel('Galaxy S20 FE', 1080, 2400, 6.5, 120, 'SM-G780G', 'samsung',
+                                 barometer=False, cellular_speed='lte'),
+    'galaxy_s21_5g': DeviceModel('Galaxy S21 5G', 1080, 2400, 6.2, 120, 'SM-G991B', 'samsung'),
+    'galaxy_s21_plus_5g': DeviceModel('Galaxy S21+ 5G', 1080, 2400, 6.7, 120, 'SM-G996B', 'samsung'),
+    'galaxy_s21_ultra_5g': DeviceModel('Galaxy S21 Ultra 5G', 1440, 3200, 6.8, 120, 'SM-G998B', 'samsung'),
+    'galaxy_s21_fe_5g': DeviceModel('Galaxy S21 FE 5G', 1080, 2340, 6.4, 120, 'SM-G990B', 'samsung', barometer=False),
+    'galaxy_s22_5g': DeviceModel('Galaxy S22 5G', 1080, 2340, 6.1, 120, 'SM-S901B', 'samsung'),
+    'galaxy_s22_plus_5g': DeviceModel('Galaxy S22+ 5G', 1080, 2340, 6.6, 120, 'SM-S906B', 'samsung'),
+    'galaxy_s22_ultra_5g': DeviceModel('Galaxy S22 Ultra 5G', 1440, 3088, 6.8, 120, 'SM-S908B', 'samsung'),
+    'galaxy_s23': DeviceModel('Galaxy S23', 1080, 2340, 6.1, 120, 'SM-S911B', 'samsung'),
+    'galaxy_s23_plus': DeviceModel('Galaxy S23+', 1080, 2340, 6.6, 120, 'SM-S916B', 'samsung'),
+    'galaxy_s23_ultra': DeviceModel('Galaxy S23 Ultra', 1440, 3088, 6.8, 120, 'SM-S918B', 'samsung'),
+    'galaxy_s23_fe': DeviceModel('Galaxy S23 FE', 1080, 2340, 6.4, 120, 'SM-S711B', 'samsung', barometer=False),
+    'galaxy_s24': DeviceModel('Galaxy S24', 1080, 2340, 6.2, 120, 'SM-S921B', 'samsung', cpu_cores=10),
+    'galaxy_s24_plus': DeviceModel('Galaxy S24+', 1440, 3120, 6.7, 120, 'SM-S926B', 'samsung', cpu_cores=10),
+    'galaxy_s24_ultra': DeviceModel('Galaxy S24 Ultra', 1440, 3120, 6.8, 120, 'SM-S928B', 'samsung'),
+    'galaxy_s24_fe': DeviceModel('Galaxy S24 FE', 1080, 2340, 6.7, 120, 'SM-S721B', 'samsung',
+                                 barometer=False, cpu_cores=10),
+    'galaxy_s25': DeviceModel('Galaxy S25', 1080, 2340, 6.2, 120, 'SM-S931B', 'samsung'),
+    'galaxy_s25_plus': DeviceModel('Galaxy S25+', 1440, 3120, 6.7, 120, 'SM-S936B', 'samsung'),
+    'galaxy_s25_ultra': DeviceModel('Galaxy S25 Ultra', 1440, 3120, 6.9, 120, 'SM-S938B', 'samsung'),
+    'galaxy_a15': DeviceModel('Galaxy A15', 1080, 2340, 6.5, 90, 'SM-A155F', 'samsung',
+                              barometer=False, cellular_speed='lte'),
+    'galaxy_a25_5g': DeviceModel('Galaxy A25 5G', 1080, 2340, 6.5, 120, 'SM-A256E', 'samsung', barometer=False),
+    'galaxy_a34_5g': DeviceModel('Galaxy A34 5G', 1080, 2340, 6.6, 120, 'SM-A346E', 'samsung', barometer=False),
+    'galaxy_a35_5g': DeviceModel('Galaxy A35 5G', 1080, 2340, 6.6, 120, 'SM-A356B', 'samsung', barometer=False),
+    'galaxy_a53_5g': DeviceModel('Galaxy A53 5G', 1080, 2400, 6.5, 120, 'SM-A536E', 'samsung', barometer=False),
+    'galaxy_a54_5g': DeviceModel('Galaxy A54 5G', 1080, 2340, 6.4, 120, 'SM-A546B', 'samsung'),
+    'galaxy_a55_5g': DeviceModel('Galaxy A55 5G', 1080, 2340, 6.6, 120, 'SM-A556B', 'samsung', barometer=False),
+    # Xiaomi / Redmi / POCO (20)
+    'xiaomi_12': DeviceModel('Xiaomi 12', 1080, 2400, 6.28, 120, '2201123G', 'Xiaomi'),
+    'xiaomi_12_pro': DeviceModel('Xiaomi 12 Pro', 1440, 3200, 6.73, 120, '2201122G', 'Xiaomi'),
+    'xiaomi_13': DeviceModel('Xiaomi 13', 1080, 2400, 6.36, 120, '2211133G', 'Xiaomi'),
+    'xiaomi_13_pro': DeviceModel('Xiaomi 13 Pro', 1440, 3200, 6.73, 120, '2210132G', 'Xiaomi'),
+    'xiaomi_13t': DeviceModel('Xiaomi 13T', 1220, 2712, 6.67, 144, '2306EPN60G', 'Xiaomi', barometer=False),
+    'xiaomi_14': DeviceModel('Xiaomi 14', 1200, 2670, 6.36, 120, '23127PN0CG', 'Xiaomi'),
+    'xiaomi_14_ultra': DeviceModel('Xiaomi 14 Ultra', 1440, 3200, 6.73, 120, '24030PN60G', 'Xiaomi'),
+    'xiaomi_14t_pro': DeviceModel('Xiaomi 14T Pro', 1220, 2712, 6.67, 144, '2407FPN8EG', 'Xiaomi', barometer=False),
+    'redmi_note_11': DeviceModel('Redmi Note 11', 1080, 2400, 6.43, 90, '2201117TG', 'Xiaomi',
+                                 barometer=False, cellular_speed='lte'),
+    'redmi_note_12': DeviceModel('Redmi Note 12', 1080, 2400, 6.67, 120, '23021RAAEG', 'Xiaomi',
+                                 barometer=False, cellular_speed='lte'),
+    'redmi_note_12_pro_5g': DeviceModel('Redmi Note 12 Pro 5G', 1080, 2400, 6.67, 120, '22101316G', 'Xiaomi',
+                                        barometer=False),
+    'redmi_note_13': DeviceModel('Redmi Note 13', 1080, 2400, 6.67, 120, '23129RAA4G', 'Xiaomi',
+                                 barometer=False, cellular_speed='lte'),
+    'redmi_note_13_pro_5g': DeviceModel('Redmi Note 13 Pro 5G', 1220, 2712, 6.67, 120, '2312DRA50G', 'Xiaomi',
+                                        barometer=False),
+    'redmi_note_13_pro_plus_5g': DeviceModel('Redmi Note 13 Pro+ 5G', 1220, 2712, 6.67, 120, '23090RA98G', 'Xiaomi',
+                                             barometer=False),
+    'redmi_13c': DeviceModel('Redmi 13C', 720, 1600, 6.74, 90, '23100RN82L', 'Xiaomi',
+                             barometer=False, cellular_speed='lte'),
+    'poco_f5': DeviceModel('POCO F5', 1080, 2400, 6.67, 120, '23049PCD8G', 'Xiaomi', barometer=False),
+    'poco_f6': DeviceModel('POCO F6', 1220, 2712, 6.67, 120, '24069PC21G', 'Xiaomi', barometer=False),
+    'poco_f6_pro': DeviceModel('POCO F6 Pro', 1440, 3200, 6.67, 120, '23113RKC6G', 'Xiaomi', barometer=False),
+    'poco_x6_5g': DeviceModel('POCO X6 5G', 1220, 2712, 6.67, 120, '23122PCD1G', 'Xiaomi', barometer=False),
+    'poco_x6_pro_5g': DeviceModel('POCO X6 Pro 5G', 1220, 2712, 6.67, 120, '2311DRK48G', 'Xiaomi', barometer=False),
+    # OPPO (10)
+    'oppo_find_x5_pro': DeviceModel('OPPO Find X5 Pro', 1440, 3216, 6.7, 120, 'CPH2305', 'OPPO'),
+    'oppo_find_x6_pro': DeviceModel('OPPO Find X6 Pro', 1440, 3168, 6.82, 120, 'PGEM10', 'OPPO'),
+    'oppo_find_x7_ultra': DeviceModel('OPPO Find X7 Ultra', 1440, 3168, 6.82, 120, 'PHY110', 'OPPO'),
+    'oppo_find_x8_pro': DeviceModel('OPPO Find X8 Pro', 1264, 2780, 6.78, 120, 'CPH2659', 'OPPO'),
+    'oppo_reno8_5g': DeviceModel('OPPO Reno8 5G', 1080, 2400, 6.4, 90, 'CPH2359', 'OPPO', barometer=False),
+    'oppo_reno10_5g': DeviceModel('OPPO Reno10 5G', 1080, 2412, 6.7, 120, 'CPH2531', 'OPPO', barometer=False),
+    'oppo_reno11_5g': DeviceModel('OPPO Reno11 5G', 1080, 2412, 6.7, 120, 'CPH2599', 'OPPO', barometer=False),
+    'oppo_reno11_f_5g': DeviceModel('OPPO Reno11 F 5G', 1080, 2412, 6.7, 120, 'CPH2603', 'OPPO', barometer=False),
+    'oppo_reno12_5g': DeviceModel('OPPO Reno12 5G', 1080, 2412, 6.7, 120, 'CPH2625', 'OPPO', barometer=False),
+    'oppo_a78': DeviceModel('OPPO A78', 1080, 2400, 6.43, 90, 'CPH2565', 'OPPO',
+                            barometer=False, cellular_speed='lte'),
+    # vivo / iQOO (7)
+    'vivo_v27_5g': DeviceModel('vivo V27 5G', 1080, 2400, 6.78, 120, 'V2231', 'vivo', barometer=False),
+    'vivo_v29_5g': DeviceModel('vivo V29 5G', 1260, 2800, 6.78, 120, 'V2250', 'vivo', barometer=False),
+    'vivo_v30_5g': DeviceModel('vivo V30 5G', 1260, 2800, 6.78, 120, 'V2318', 'vivo', barometer=False),
+    'vivo_v40_5g': DeviceModel('vivo V40 5G', 1260, 2800, 6.78, 120, 'V2348', 'vivo', barometer=False),
+    'vivo_x100_pro': DeviceModel('vivo X100 Pro', 1260, 2800, 6.78, 120, 'V2324A', 'vivo'),
+    'vivo_y36': DeviceModel('vivo Y36', 1080, 2388, 6.64, 90, 'V2247', 'vivo',
+                            barometer=False, cellular_speed='lte'),
+    'iqoo_12': DeviceModel('iQOO 12', 1260, 2800, 6.78, 144, 'I2220', 'vivo'),
+    # realme (5)
+    'realme_11_pro_5g': DeviceModel('realme 11 Pro 5G', 1080, 2412, 6.7, 120, 'RMX3771', 'realme', barometer=False),
+    'realme_12_pro_plus': DeviceModel('realme 12 Pro+ 5G', 1080, 2412, 6.7, 120, 'RMX3840', 'realme', barometer=False),
+    'realme_gt_neo3': DeviceModel('realme GT Neo3', 1080, 2412, 6.7, 120, 'RMX3561', 'realme', barometer=False),
+    'realme_gt6': DeviceModel('realme GT 6', 1264, 2780, 6.78, 120, 'RMX3851', 'realme', barometer=False),
+    'realme_c55': DeviceModel('realme C55', 1080, 2400, 6.72, 90, 'RMX3710', 'realme',
+                              barometer=False, cellular_speed='lte'),
+    # OnePlus (5)
+    'oneplus_10_pro': DeviceModel('OnePlus 10 Pro', 1440, 3216, 6.7, 120, 'NE2213', 'OnePlus'),
+    'oneplus_11': DeviceModel('OnePlus 11', 1440, 3216, 6.7, 120, 'CPH2449', 'OnePlus'),
+    'oneplus_12': DeviceModel('OnePlus 12', 1440, 3168, 6.82, 120, 'CPH2581', 'OnePlus'),
+    'oneplus_12r': DeviceModel('OnePlus 12R', 1264, 2780, 6.78, 120, 'CPH2609', 'OnePlus', barometer=False),
+    'oneplus_nord_3': DeviceModel('OnePlus Nord 3 5G', 1240, 2772, 6.74, 120, 'CPH2493', 'OnePlus', barometer=False),
+    # Sony / ASUS / Motorola / Nothing / Honor (8)
+    'sony_xperia_1_v': DeviceModel('Sony Xperia 1 V', 1644, 3840, 6.5, 120, 'XQ-DQ72', 'Sony'),
+    'sony_xperia_5_v': DeviceModel('Sony Xperia 5 V', 1080, 2520, 6.1, 120, 'XQ-DE72', 'Sony'),
+    'asus_zenfone_10': DeviceModel('ASUS Zenfone 10', 1080, 2400, 5.9, 144, 'ASUS_AI2302', 'asus'),
+    'asus_rog_phone_8': DeviceModel('ASUS ROG Phone 8', 1080, 2400, 6.78, 165, 'ASUS_AI2401', 'asus'),
+    'motorola_edge_50_pro': DeviceModel('Motorola Edge 50 Pro', 1220, 2712, 6.7, 144, 'XT2403-2', 'motorola',
+                                        barometer=False),
+    'nothing_phone_2': DeviceModel('Nothing Phone (2)', 1080, 2412, 6.7, 120, 'A065', 'Nothing', barometer=False),
+    'nothing_phone_2a': DeviceModel('Nothing Phone (2a)', 1080, 2412, 6.7, 120, 'A142', 'Nothing', barometer=False),
+    'honor_magic6_pro': DeviceModel('HONOR Magic6 Pro', 1280, 2800, 6.8, 120, 'BVL-N49', 'HONOR'),
+}
+
+
+def storage_home(value):
+    if value is None:
+        return AVDS
+    if isinstance(value, str) and Path(value).is_absolute():
+        return Path(value)
+    raise ValueError('Đường dẫn lưu máy ảo phải có tên ổ đĩa hoặc đường dẫn mạng đầy đủ.')
+
+
+def external_storage(index, home):
+    if not home.is_dir() or home.resolve() != home:
+        raise OSError(f'Không mở được thư mục lưu máy ảo {home}. Kiểm tra ổ đĩa rồi thử lại.')
+    device = f'VietDroid_Android14_{index}'
+    paths = (home / f'{device}.avd', home / f'{device}.ini', home / f'.{device}.owner')
+    for path in paths:
+        if path.resolve() != path:
+            raise ValueError(f'Đường dẫn máy ảo đã bị chuyển hướng ({path}).')
+    return paths
+
+
+def owns_storage(marker, key):
+    return bool(key and marker.is_file() and marker.read_bytes() == key.encode('ascii'))
+
+
+class Android:
+    def __init__(self, sdk, index=1, settings=None):
+        self.index = index
+        self.device = f'VietDroid_Android14_{index}'
+        self.log = DATA / 'logs' / f'May-{index}.log'
+        settings = settings if isinstance(settings, dict) else {}
+        self.avd_home = storage_home(settings.get('avd_home'))
+        self.device_dir = self.avd_home / f'{self.device}.avd'
+        self.set_sdk(sdk)
+        self.name = machine_name(settings.get('name')) or f'Máy {index}'
+        self.profile = settings.get('profile', recommended_profile())
+        self.graphics = settings.get('graphics', 'Tự động')
+        self.automatic_graphics = 'software' if (DATA / 'prefer-software-graphics').is_file() else 'auto'
+        model_id = settings.get('model')
+        self.model_id = model_id if isinstance(model_id, str) and model_id in DEVICE_MODELS else DEFAULT_MODEL
+        self.report_model = settings.get('report_model') is True
+        product = settings.get('fingerprint_product')
+        self.fingerprint_product = product if product == 'android_x86_64' else None
+        build_key = settings.get('build_key')
+        self.build_key = build_key if isinstance(build_key, str) and re.fullmatch(r'[0-9a-f]{16}', build_key) else None
+        self.active_fingerprint = None
+        guest_serial = settings.get('guest_serial')
+        self.guest_serial = guest_serial if isinstance(guest_serial, str) and re.fullmatch(r'VD[0-9A-F]{16}', guest_serial) else None
+        self.radio = RadioProfile.from_settings(settings['radio']) if 'radio' in settings else None
+        if self.profile not in PROFILES:
+            self.profile = recommended_profile()
+        if self.graphics not in GRAPHICS:
+            self.graphics = 'Tự động'
+        self.audio = settings.get('audio', PROFILES[self.profile].audio) is True
+        self.process = None
+        self.engine_alias = None
+        self.direct_qemu = False
+        self.abort_cleanup_attempted = False
+        self.serial = None
+        self.port = None
+        self.started = 0
+        self.booted = False
+        self.awaiting_ui = False
+        self.reconnected = False
+        self.window_centered = False
+        self.emulator_window = None
+        self.emulator_thread = 0
+        self.busy = False
+        self.probe = None
+        self.status = ('Đã dừng', 'Bấm Khởi động, sau đó mở CH Play.')
+
+    def set_sdk(self, sdk):
+        self.sdk = sdk
+        self.emulator = sdk / 'emulator' / f'emulator{EXE_SUFFIX}'
+        self.adb = sdk / 'platform-tools' / f'adb{EXE_SUFFIX}'
+        self.env = dict(os.environ, ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk), ANDROID_AVD_HOME=str(self.avd_home))
+
+    def settings(self):
+        settings = {'index': self.index, 'model': self.model_id, 'report_model': self.report_model, 'profile': self.profile,
+                    'graphics': self.graphics, 'audio': self.audio}
+        if self.name != f'Máy {self.index}':
+            settings['name'] = self.name
+        if self.fingerprint_product:
+            settings['fingerprint_product'] = self.fingerprint_product
+        if self.guest_serial:
+            settings['guest_serial'] = self.guest_serial
+        if self.build_key:
+            settings['build_key'] = self.build_key
+        if self.radio:
+            settings['radio'] = self.radio._asdict()
+        if self.avd_home != AVDS:
+            settings['avd_home'] = str(self.avd_home)
+        return settings
+
+    @contextlib.contextmanager
+    def reserve_storage(self):
+        if self.avd_home == AVDS:
+            yield
+            return
+        directory, descriptor, marker = external_storage(self.index, self.avd_home)
+        if descriptor.exists():
+            raise FileExistsError(f'Thư mục đã có cấu hình của máy số {self.index}. Hãy chọn nơi lưu khác.')
+        directory.mkdir()
+        created_marker = False
+        try:
+            with marker.open('xb') as owner:
+                created_marker = True
+                owner.write(self.build_key.encode('ascii'))
+            yield
+        except BaseException:
+            if created_marker:
+                with contextlib.suppress(OSError):
+                    marker.unlink()
+            with contextlib.suppress(OSError):
+                directory.rmdir()
+            raise
+
+    def display_settings(self, profile):
+        model = DEVICE_MODELS[self.model_id]
+        height = 2 * round(profile.width * model.height / (2 * model.width))
+        density = round(math.hypot(profile.width, height) / model.diagonal)
+        return DisplaySettings(profile.width, height, min(density, profile.max_density),
+                               min(model.max_refresh_rate, profile.max_refresh_rate))
+
+    def allocated_cores(self, profile):
+        return min(profile.cores, DEVICE_MODELS[self.model_id].cpu_cores, os.cpu_count() or profile.cores)
+
+    @property
+    def renderer(self):
+        return self.automatic_graphics if self.graphics == 'Tự động' else GRAPHICS[self.graphics]
+
+    @property
+    def installed(self):
+        return all(path.is_file() for path in (self.emulator, self.adb, self.sdk / IMAGE / 'system.img'))
+
+    @property
+    def running(self):
+        return self.process is not None and self.process.poll() is None
+
+    def run(self, arguments, timeout):
+        kwargs = {'creationflags': NO_WINDOW_FLAGS} if IS_WINDOWS else {}
+        try:
+            result = subprocess.run(
+                [str(arg) for arg in arguments], env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', timeout=timeout,
+                **kwargs,
+            )
+        except subprocess.TimeoutExpired:
+            return -1, 'Đã hết thời gian chờ Android phản hồi.'
+        return result.returncode, result.stdout.strip()
+
+    def start(self, profile, graphics, audio, cold_boot=False):
+        if not self.installed:
+            raise RuntimeError(f'Cần Android Emulator, Platform-Tools và Android 14 Google Play ({ANDROID_ABI}).')
+        if self.running:
+            raise RuntimeError('Android đang chạy.')
+        code, output = self.run([self.emulator, '-accel-check'], 10)
+        if code or '0' not in [line.strip() for line in output.splitlines()]:
+            if IS_MACOS:
+                raise RuntimeError('Máy Mac chưa hỗ trợ Hypervisor.framework hoặc bản macOS quá cũ cho Android Emulator.')
+            raise RuntimeError('Máy cần hỗ trợ tăng tốc ảo hóa. Xem Hướng dẫn để bật Windows Hypervisor Platform.')
+
+        model = DEVICE_MODELS[self.model_id]
+        boot_properties = {}
+        if self.report_model:
+            boot_properties['ro.product.model'] = model.android_model
+            if model.code:
+                boot_properties['ro.product.brand'] = model.manufacturer
+                boot_properties['ro.product.manufacturer'] = model.manufacturer
+        self.active_fingerprint = None
+        if self.build_key:
+            base = dict(line.split('=', 1) for line in (self.sdk / IMAGE / 'build.prop').read_text(encoding='utf-8').splitlines()
+                        if '=' in line and not line.startswith('#'))
+            default_product = 'android_arm64' if ANDROID_ABI == 'arm64-v8a' else 'android_x86_64'
+            product = self.fingerprint_product or (self.model_id if self.report_model else default_product)
+            device_tag = 'emu64a' if ANDROID_ABI == 'arm64-v8a' else 'emu64xa'
+            release = base.get('ro.build.version.release')
+            build_id = base.get('ro.build.id')
+            if not release or not build_id:
+                raise RuntimeError('Ảnh Android thiếu thông tin bản build để tạo fingerprint.')
+            self.active_fingerprint = f'vietdroid/{product}/{device_tag}:{release}/{build_id}/{self.build_key}:user/dev-keys'
+            boot_properties['ro.build.fingerprint'] = self.active_fingerprint
+        boot_image = None
+        if boot_properties:
+            boot_image = profile_ramdisk(self.sdk / IMAGE / 'ramdisk.img', DATA / 'model-ramdisks', boot_properties)
+        hardware_changed = self.configure(profile, graphics)
+        sim_path = None
+        radio_disk = None
+        if self.radio:
+            sim_path = self.device_dir / 'vietdroid-sim.xml'
+            template = self.sdk / IMAGE / 'data/misc/modem_simulator/iccprofile_for_sim0.xml'
+            if template.is_file():
+                self.radio.write_sim(template, sim_path)
+            else:
+                sim_path = None
+            if self.radio.imei:
+                cache_dir = DATA / 'radio-images' / self.device
+                try:
+                    radio_disk = system_with_imei(self.sdk / IMAGE / 'system.img', cache_dir, self.radio.imei)
+                except ValueError:
+                    if ANDROID_ABI == 'arm64-v8a':
+                        # Apple Silicon ARM64 system.img uses a distinct radio HAL layout; keep booting with SIM + model profile.
+                        radio_disk = None
+                    else:
+                        raise
+            cold_boot = cold_boot or not self.radio_marker.is_file()
+        port = claim_port(self.radio.console_port if self.radio else None)
+        port_args = ('-port', str(port)) if port <= 5584 else ('-ports', f'{port},{port + 1}')
+        arguments = [
+            self.emulator, '@' + self.device, *port_args, '-accel', 'on', '-gpu',
+            'host' if graphics == 'opengl' else graphics,
+            '-cores', str(self.allocated_cores(profile)), '-memory', str(profile.memory),
+            '-netspeed', model.cellular_speed,
+            '-no-metrics', '-feature', '-WiFiPacketStream',
+        ]
+        if boot_image is not None:
+            arguments.extend(('-ramdisk', boot_image))
+        if sim_path is not None:
+            arguments.extend(('-icc-profile', sim_path))
+        if graphics in ('auto', 'opengl', 'software'):
+            arguments.extend(('-feature', '-Vulkan'))
+        if not profile.quick_boot or graphics == 'software':
+            arguments.append('-no-snapshot')
+        elif cold_boot or hardware_changed:
+            arguments.append('-no-snapshot-load')
+        if profile.memory < 2560:
+            arguments.append('-lowram')
+        if not audio:
+            arguments.append('-no-audio')
+        if radio_disk is not None:
+            arguments.extend(('-qemu', '-set', f'drive.system.file={radio_disk.as_posix()}',
+                              '-set', 'drive.system.format=qcow2'))
+        try:
+            self.log.parent.mkdir(parents=True, exist_ok=True)
+            with self.log.open('wb') as log:
+                self.process = self.launch_engine(arguments, log)
+        except OSError:
+            release_port(port)
+            raise
+        self.port = port
+        self.serial = f'emulator-{port}'
+        self.started = time.monotonic()
+        self.reconnected = False
+
+    def launch_engine(self, arguments, log):
+        def spawn(args, env, executable=None, cwd=None):
+            str_args = [str(arg) for arg in args]
+            if IS_WINDOWS:
+                command = subprocess.list2cmdline([str(executable) if executable else str_args[0], *str_args[1:]])
+                kwargs = {'creationflags': NO_WINDOW_FLAGS}
+            else:
+                command = shlex.join([str(executable) if executable else str_args[0], *str_args[1:]])
+                kwargs = {}
+            log.write((command + '\n').encode('utf-8'))
+            log.flush()
+            return subprocess.Popen(str_args, env=env, executable=str(executable) if executable else None,
+                                    cwd=str(cwd) if cwd else None, stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=subprocess.STDOUT, **kwargs)
+
+        if not IS_WINDOWS:
+            return spawn(arguments, self.env)
+
+        launcher = self.emulator.parent
+        libraries = launcher / 'lib64'
+        qt = libraries / 'qt'
+        original = launcher / 'qemu' / 'windows-x86_64' / 'qemu-system-x86_64.exe'
+        alias = original.with_name(f'VietDroid_{self.name}.exe')
+        try:
+            os.link(original, alias)
+        except FileExistsError:
+            try:
+                same_engine = alias.samefile(original)
+            except OSError:
+                same_engine = False
+            if not same_engine:
+                return spawn(arguments, self.env)
+        except OSError:
+            return spawn(arguments, self.env)
+        else:
+            self.engine_alias = alias
+
+        # Keep the SDK's executable and DLLs intact. The process image uses the hard link,
+        # while argv[0] and the library paths let QEMU find the original runtime files.
+        paths = (qt / 'lib', qt / 'bin', libraries / 'vulkan', libraries / 'gles_swiftshader',
+                 libraries, original.parent, launcher)
+        env = dict(self.env, ANDROID_EMULATOR_LAUNCHER_DIR=str(launcher), QT_PLUGIN_PATH=str(qt / 'plugins'),
+                   QT_QPA_PLATFORM_PLUGIN_PATH=str(qt / 'plugins' / 'platforms'), LC_ALL='C',
+                   PATH=os.pathsep.join((*map(str, paths), self.env.get('PATH', ''))))
+        try:
+            process = spawn([original, *arguments[1:]], env, executable=alias, cwd=launcher)
+        except OSError as error:
+            reason = str(error)
+        else:
+            try:
+                code = process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self.direct_qemu = True
+                return process
+            reason = f'exit code {code}'
+        self.remove_engine_alias()
+        log.write(f'Named emulator could not start ({reason}). Retrying with the SDK launcher.\n'.encode('utf-8'))
+        return spawn(arguments, self.env)
+
+    def remove_engine_alias(self):
+        if self.engine_alias:
+            with contextlib.suppress(OSError):
+                self.engine_alias.unlink(missing_ok=True)
+            self.engine_alias = None
+
+    def configure(self, profile, graphics):
+        if self.avd_home == AVDS:
+            self.device_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            directory, _, marker = external_storage(self.index, self.avd_home)
+            if not directory.is_dir() or not owns_storage(marker, self.build_key):
+                raise OSError(f'Không tìm thấy dữ liệu của {self.name} tại {self.avd_home}.')
+        model = DEVICE_MODELS[self.model_id]
+        display = self.display_settings(profile)
+        hardware = {
+            'hw.cpu.ncore': self.allocated_cores(profile), 'hw.ramSize': profile.memory,
+            'hw.gpu.mode': 'host' if graphics == 'opengl' else graphics,
+            'hw.lcd.width': display.width, 'hw.lcd.height': display.height,
+            'hw.lcd.density': display.density, 'hw.lcd.vsync': display.refresh_rate,
+            'hw.dPad': 'no', 'hw.trackBall': 'no', 'hw.sensors.pressure': 'yes' if model.barometer else 'no',
+        }
+        config = {
+            'AvdId': self.device, 'avd.ini.displayname': f'VietDroid - {self.name}', 'avd.ini.encoding': 'UTF-8',
+            'abi.type': ANDROID_ABI, 'tag.id': 'google_apis_playstore', 'tag.display': 'Google Play',
+            'image.sysdir.1': IMAGE, 'hw.cpu.arch': CPU_ARCH,
+            'hw.gpu.enabled': 'yes', 'hw.gsmModem': 'yes', **hardware,
+            'hw.initialOrientation': 'Portrait', 'hw.keyboard': 'yes', 'hw.mainKeys': 'no',
+            'hw.device.name': self.model_id, 'hw.device.manufacturer': model.manufacturer,
+            'hw.camera.back': 'none', 'hw.camera.front': 'none',
+            'disk.dataPartition.size': '8G' if profile.memory >= 4096 else '4G',
+            'showDeviceFrame': 'no', 'skin.dynamic': 'yes', 'PlayStore.enabled': 'true',
+        }
+        if self.guest_serial:
+            config['kernel.parameters'] = f'androidboot.serialno={self.guest_serial}'
+        config_path = self.device_dir / 'config.ini'
+        try:
+            previous = set(config_path.read_text(encoding='utf-8').splitlines())
+        except FileNotFoundError:
+            previous = set()
+        write_config(config_path, config)
+        write_config(self.avd_home / f'{self.device}.ini',
+                     {'avd.ini.encoding': 'UTF-8', 'path': self.device_dir, 'target': 'android-34'})
+        return any(f'{key}={value}' not in previous for key, value in hardware.items())
+
+    def command(self, *arguments, timeout=4):
+        serial = self.serial
+        if not serial:
+            return -1, 'Android chưa kết nối.'
+        return self.run([self.adb, '-s', serial, *arguments], timeout)
+
+    def owns_endpoint(self):
+        if not self.running:
+            return False
+        code, output = self.command('emu', 'avd', 'name')
+        return code == 0 and self.device in output.splitlines()
+
+    @property
+    def radio_marker(self):
+        return self.device_dir / f'profile-{self.radio.iccid}-{self.radio.imei}-{self.build_key}.ready'
+
+    def ready(self):
+        if not self.owns_endpoint():
+            return 'starting'
+        code, output = self.command('shell', 'getprop', 'sys.boot_completed')
+        if code and 'device offline' in output and not self.reconnected and time.monotonic() - self.started > 150:
+            self.reconnected = True
+            self.command('reconnect')
+        if code or output != '1':
+            return 'starting'
+        code, state = self.command('shell', 'am', 'get-started-user-state', '0')
+        if code or state != 'RUNNING_UNLOCKED':
+            return 'starting'
+        if self.report_model:
+            code, model = self.command('shell', 'getprop', 'ro.product.model')
+            if code:
+                return 'starting'
+            if model != DEVICE_MODELS[self.model_id].android_model:
+                return 'model_mismatch'
+            code, device_name = self.command('shell', 'settings', 'get', 'global', 'device_name')
+            if code:
+                return 'starting'
+            if not device_name or device_name == 'null' or device_name.startswith('sdk_gphone'):
+                code, _ = self.command('shell', f'settings put global device_name {shlex.quote(model)}')
+                if code:
+                    return 'device_name_error'
+                code, device_name = self.command('shell', 'settings', 'get', 'global', 'device_name')
+                if code or device_name != model:
+                    return 'device_name_error'
+        if self.active_fingerprint:
+            code, fingerprint = self.command('shell', 'getprop', 'ro.build.fingerprint')
+            if code:
+                return 'starting'
+            if fingerprint != self.active_fingerprint:
+                return 'fingerprint_mismatch'
+        if self.guest_serial:
+            code, serial = self.command('shell', 'getprop', 'ro.serialno')
+            if code:
+                return 'starting'
+            if serial != self.guest_serial:
+                return 'serial_mismatch'
+        focus = self.focused_window()
+        if 'Application Not Responding' in focus:
+            return 'waiting'
+        if not focus or 'FallbackHome' in focus or 'mCurrentFocus=null' in focus:
+            return 'starting'
+        if self.radio and not self.radio_marker.is_file():
+            write_text(self.radio_marker, '')
+        return 'ready'
+
+    def focused_window(self):
+        code, output = self.command('shell', 'dumpsys window | grep mCurrentFocus')
+        return output if code == 0 else ''
+
+    def qemu_abort_logged(self):
+        if not self.direct_qemu:
+            return False
+        try:
+            with self.log.open('rb') as log:
+                length = log.seek(0, os.SEEK_END)
+                log.seek(max(0, length - 8192))
+                tail = log.read(8192)
+        except OSError:
+            return False
+        return re.search(rb'(?m)^Bail out! ERROR:[^\r\n]*[\\/]glib[\\/]gmain\.c:\d+:'
+                         rb'g_main_context_check_unlocked: assertion failed:', tail) is not None
+
+    def close_aborted_qemu(self):
+        if self.running:
+            # The startup handle belongs to this QEMU process and remains valid if its window disappears.
+            self.process.kill()
+            self.process.wait(timeout=10)
+
+    def stop(self):
+        if not self.running:
+            return
+        for _ in range(6):
+            if not self.running:
+                return
+            if self.qemu_abort_logged():
+                self.close_aborted_qemu()
+                return
+            if self.owns_endpoint():
+                self.command('shell', 'sync', timeout=12)
+                self.command('emu', 'kill', timeout=5)
+                try:
+                    self.process.wait(timeout=60)
+                    return
+                except subprocess.TimeoutExpired:
+                    break
+            time.sleep(1)
+        if self.qemu_abort_logged():
+            self.close_aborted_qemu()
+            return
+        raise RuntimeError('Android vẫn đang chạy. Hãy đóng trực tiếp cửa sổ Android rồi thử lại.')
+
+    def reap(self):
+        release_port(self.port)
+        self.remove_engine_alias()
+        self.process = self.port = self.serial = self.probe = None
+        self.direct_qemu = False
+        self.abort_cleanup_attempted = False
+        self.booted = False
+        self.awaiting_ui = False
+        self.window_centered = False
+        self.emulator_window = None
+        self.emulator_thread = 0
+
+    def open_store(self):
+        self.require_connection()
+        if 'Application Not Responding' in self.focused_window():
+            raise RuntimeError('Android đang hiện thông báo chậm phản hồi. Hãy bấm Wait trong cửa sổ Android rồi mở CH Play lại.')
+        code, output = self.command(
+            'shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN',
+            '-c', 'android.intent.category.LAUNCHER', '-p', 'com.android.vending', timeout=30,
+        )
+        if code == -1 or 'Status: timeout' in output:
+            raise RuntimeError('CH Play đang khởi động chậm. Hãy đợi Android tải xong rồi thử lại.')
+        if code or 'Status: ok' not in output:
+            raise RuntimeError(output or 'Android không mở được CH Play.')
+
+    def window_handle(self):
+        if not IS_WINDOWS or self.port is None:
+            return None
+        if self.emulator_window and USER32.GetWindowThreadProcessId(self.emulator_window, None) == self.emulator_thread:
+            return self.emulator_window
+        window = USER32.FindWindowW(None, f'Android Emulator - {self.device}:{self.port}')
+        self.emulator_window = wintypes.HWND(window) if window else None
+        self.emulator_thread = USER32.GetWindowThreadProcessId(self.emulator_window, None) if window else 0
+        return self.emulator_window
+
+    def update_window_title(self, window):
+        if not IS_WINDOWS:
+            return
+        title = f'VietDroid_{self.name}'
+        current = ctypes.create_unicode_buffer(256)
+        USER32.GetWindowTextW(window, current, len(current))
+        if current.value != title:
+            USER32.SetWindowTextW(window, title)
+
+    def center_window(self, window, area):
+        if not IS_WINDOWS:
+            return
+        if not USER32.IsWindowVisible(window) or USER32.IsIconic(window):
+            return
+        bounds = wintypes.RECT()
+        if USER32.GetWindowRect(window, ctypes.byref(bounds)):
+            width, height = bounds.right - bounds.left, bounds.bottom - bounds.top
+            x, y = centered_position(area, width, height)
+            flags = 0x4015  # SWP_ASYNCWINDOWPOS | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+            self.window_centered = bool(USER32.SetWindowPos(window, None, x, y, 0, 0, flags))
+
+    def reveal_window(self):
+        if IS_WINDOWS:
+            window = self.window_handle()
+            if window:
+                if USER32.IsIconic(window):
+                    USER32.ShowWindow(window, 9)
+                USER32.SetForegroundWindow(window)
+        elif IS_MACOS and self.running:
+            with contextlib.suppress(OSError):
+                subprocess.Popen(
+                    ['osascript', '-e', 'tell application "System Events" to set frontmost of every process whose name contains "qemu-system" to true'],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+
+    def install(self, apk):
+        self.require_connection()
+        code, output = self.command('install', '-r', apk, timeout=180)
+        if code or 'Success' not in output.splitlines():
+            raise RuntimeError(output or 'Android không cài được APK.')
+
+    def require_connection(self):
+        if not self.owns_endpoint():
+            raise RuntimeError('Android đã ngắt kết nối. Hãy khởi động lại rồi thử lại.')
+
+
+def claim_port(preferred=None):
+    with PORT_LOCK:
+        port = available_port(preferred)
+        RESERVED_PORTS.add(port)
+        return port
+
+
+def release_port(port):
+    with PORT_LOCK:
+        RESERVED_PORTS.discard(port)
+
+
+def available_port(preferred=None):
+    ports = (preferred,) if preferred is not None else range(5560, 5585, 2)
+    for port in ports:
+        if port in RESERVED_PORTS:
+            continue
+        with contextlib.ExitStack() as handles:
+            try:
+                for candidate in (port, port + 1):
+                    listener = handles.enter_context(socket.socket())
+                    if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+                        listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                    listener.bind(('127.0.0.1', candidate))
+                return port
+            except OSError:
+                continue
+    if preferred is not None:
+        raise RuntimeError('Cổng mạng riêng của máy Android đang bận. Hãy đóng trình giả lập đang dùng cổng đó.')
+    raise RuntimeError('Đã hết cổng cho Android. Hãy đóng bớt trình giả lập rồi thử lại.')
+
+
+def write_config(path, entries):
+    write_text(path, ''.join(f'{key}={value}\n' for key, value in entries.items()))
+
+
+def write_text(path, content):
+    temp = path.with_suffix('.tmp')
+    temp.write_text(content, encoding='utf-8')
+    temp.replace(path)
+
+
+def find_sdk():
+    if IS_WINDOWS:
+        default = Path(os.environ['LOCALAPPDATA']) / 'Android' / 'Sdk'
+    elif IS_MACOS:
+        default = Path.home() / 'Library' / 'Android' / 'sdk'
+    else:
+        default = Path.home() / 'Android' / 'Sdk'
+    try:
+        saved = SDK_PATH.read_text(encoding='utf-8-sig').strip()
+    except OSError:
+        saved = None
+    for location in (saved, os.environ.get('ANDROID_HOME'), os.environ.get('ANDROID_SDK_ROOT'), default):
+        if location and Android(Path(location)).installed:
+            return Path(location)
+    return default
+
+
+class PendingDeletion(NamedTuple):
+    name: str
+    home: Path
+    key: Optional[str]
+
+
+def load_machines(sdk):
+    try:
+        data = json.loads(MACHINES.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        data = [{}]
+    if isinstance(data, list):
+        entries, next_index, deleting = data, 1, []
+        deleting_names, deleting_storage = {}, {}
+    elif isinstance(data, dict):
+        entries, next_index, deleting = data['machines'], data['next_index'], data['deleting']
+        deleting_names = data.get('deleting_names', {})
+        deleting_storage = data.get('deleting_storage', {})
+    else:
+        raise ValueError('Danh sách máy Android không hợp lệ.')
+    if (not isinstance(entries, list) or not isinstance(deleting, list)
+            or not isinstance(deleting_names, dict) or not isinstance(deleting_storage, dict)):
+        raise ValueError('Danh sách máy Android không hợp lệ.')
+    machines = []
+    indices = set()
+    for position, settings in enumerate(entries, 1):
+        index = settings.get('index', position)
+        if type(index) is not int or index < 1 or index in indices:
+            raise ValueError('Mã máy Android không hợp lệ.')
+        indices.add(index)
+        machines.append(Android(sdk, index, settings))
+    if (type(next_index) is not int or next_index < 1
+            or any(type(index) is not int or index < 1 or index in indices for index in deleting)):
+        raise ValueError('Thông tin máy đã xóa không hợp lệ.')
+    pending = {}
+    for index in sorted(set(deleting)):
+        name = machine_name(deleting_names.get(str(index))) or f'Máy {index}'
+        location = deleting_storage.get(str(index), {})
+        home = storage_home(location.get('avd_home'))
+        key = location.get('key')
+        if home != AVDS and (not isinstance(key, str) or not re.fullmatch(r'[0-9a-f]{16}', key)):
+            raise ValueError('Thông tin nơi lưu của máy đã xóa không hợp lệ.')
+        pending[index] = PendingDeletion(name, home, key)
+    return machines, max(next_index, max(indices.union(deleting), default=0) + 1), pending
+
+
+def purge_machine(index, pending):
+    device = f'VietDroid_Android14_{index}'
+    paths = (DATA / 'logs' / f'May-{index}.log', DATA / 'radio-images' / device)
+    if pending.home == AVDS:
+        paths += (AVDS / f'{device}.avd', AVDS / f'{device}.ini')
+    root = DATA.resolve()
+    for path in paths:
+        if path.resolve() != root / path.relative_to(DATA):
+            raise ValueError('Tệp dữ liệu máy đang trỏ ra ngoài thư mục VietDroid.')
+    if pending.home != AVDS:
+        directory, descriptor, marker = external_storage(index, pending.home)
+        if owns_storage(marker, pending.key):
+            paths += (descriptor, directory, marker)
+        elif any(path.exists() for path in (directory, descriptor, marker)):
+            raise ValueError('Chưa xác nhận được thư mục dữ liệu thuộc máy đã chọn.')
+
+    def remove_readonly(remove, entry, error):
+        if not isinstance(error, PermissionError):
+            raise error
+        entry = Path(entry)
+        try:
+            info = entry.lstat()
+        except FileNotFoundError:
+            return
+        attributes = info.st_file_attributes
+        if (not attributes & stat.FILE_ATTRIBUTE_READONLY or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or not entry.resolve().is_relative_to(target) or info.st_nlink != 1):
+            raise error
+        entry.chmod(info.st_mode | stat.S_IWRITE)
+        remove(entry)
+
+    def remove_path(path):
+        if path.is_dir():
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(path, onexc=remove_readonly)
+            else:
+                shutil.rmtree(path, onerror=lambda remove, entry, error: remove_readonly(remove, entry, error[1]))
+        else:
+            try:
+                path.unlink(missing_ok=True)
+            except PermissionError as error:
+                remove_readonly(os.unlink, path, error)
+
+    # Android Emulator's shutdown helpers can hold file handles after QEMU exits.
+    deadline = time.monotonic() + 25
+    for path in paths:
+        target = path.resolve()
+        while True:
+            try:
+                remove_path(path)
+            except PermissionError as error:
+                if getattr(error, 'winerror', None) not in (32, 33) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.5)
+            else:
+                break
+
+
+def update_machine_shortcuts(index, name, *, create=False, previous_name=None):
+    if IS_MACOS:
+        desktop = Path.home() / 'Desktop'
+        if not desktop.is_dir():
+            if create:
+                raise RuntimeError('Không tìm thấy thư mục Desktop trên macOS.')
+            return
+        marker = f'# VIETDROID_MACHINE={index}'
+        target_path = desktop / f'VietDroid - {name}.command'
+        owned = []
+        for candidate in desktop.glob('VietDroid - *.command'):
+            try:
+                if marker in candidate.read_text(encoding='utf-8', errors='ignore'):
+                    owned.append(candidate)
+            except OSError:
+                continue
+        if not create and not owned:
+            return
+        current = next((item for item in owned if item.name == target_path.name), None)
+        if target_path.exists() and current is None:
+            raise RuntimeError('Đã có một lối tắt khác trùng tên.')
+        if current is None and owned:
+            prev_name = f'VietDroid - {previous_name}.command' if previous_name else None
+            current = next((item for item in owned if item.name == prev_name), owned[0])
+        if current is not None and current != target_path:
+            current.rename(target_path)
+            return
+        if current is None and create:
+            if getattr(sys, 'frozen', False):
+                launch_cmd = f'{shlex.quote(str(Path(sys.executable).resolve()))} --machine {index} >/dev/null 2>&1 &'
+            else:
+                launch_cmd = (f'{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve()))} '
+                              f'--machine {index} >/dev/null 2>&1 &')
+            script_body = f'#!/bin/bash\n{marker}\n{launch_cmd}\n'
+            write_text(target_path, script_body)
+            os.chmod(target_path, 0o755)
+        return
+    if not IS_WINDOWS:
+        return
+    args = ['--machine', str(index)]
+    target = Path(sys.executable)
+    if not getattr(sys, 'frozen', False):
+        target = target.with_name('pythonw.exe')
+        args.insert(0, str(Path(__file__).resolve()))
+    request = {'target': str(target), 'args': subprocess.list2cmdline(args),
+               'directory': str(target.parent if getattr(sys, 'frozen', False) else APP_DIR),
+               'icon': str(target if getattr(sys, 'frozen', False) else APP_DIR / 'VietDroid.ico'),
+               'name': f'VietDroid - {name}.lnk', 'create': create,
+               'previous': f'VietDroid - {previous_name}.lnk' if previous_name else None}
+    script = """
+$ErrorActionPreference = 'Stop'
+$entry = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$desktop = [Environment]::GetFolderPath('DesktopDirectory')
+if ($entry.create -and !$desktop) { exit 3 }
+$folders = if ($entry.create) { @($desktop) } else { @($desktop, [Environment]::GetFolderPath('Programs')) }
+$shell = New-Object -ComObject WScript.Shell
+$explorer = New-Object -ComObject Shell.Application
+foreach ($folder in $folders) {
+    if (!$folder -or !(Test-Path -LiteralPath $folder -PathType Container)) { continue }
+    $path = [IO.Path]::Combine($folder, [string]$entry.name)
+    $view = $explorer.NameSpace([string]$folder)
+    if (!$view) { exit 3 }
+    $owned = @(Get-ChildItem -LiteralPath $folder -File -Filter 'VietDroid - *.lnk' | Where-Object {
+        $item = $view.ParseName($_.Name)
+        if ($item -and $item.IsLink) {
+            $link = $item.GetLink
+            $link.Path -ieq $entry.target -and $link.Arguments -ceq $entry.args
+        } else { $false }
+    })
+    if (!$entry.create -and !$owned.Count) { continue }
+    $current = $owned | Where-Object Name -ieq $entry.name | Select-Object -First 1
+    if ((Test-Path -LiteralPath $path) -and !$current) { exit 2 }
+    if (!$current -and $owned.Count) {
+        $current = $owned | Where-Object Name -ieq $entry.previous | Select-Object -First 1
+        if (!$current -and $owned.Count -ne 1) { exit 4 }
+        if (!$current) { $current = $owned[0] }
+    }
+    if ($current -and $current.Name -cne $entry.name) {
+        if ($current.Name -ieq $entry.name) {
+            $temp = Join-Path $folder ('VietDroid - ' + [guid]::NewGuid().ToString('N') + '.lnk')
+            [IO.File]::Move($current.FullName, $temp)
+            try { [IO.File]::Move($temp, $path) }
+            catch { [IO.File]::Move($temp, $current.FullName); throw }
+        } else {
+            [IO.File]::Move($current.FullName, $path)
+        }
+    } elseif (!$current -and $entry.create) {
+        $temp = Join-Path $folder ('VietDroid - ' + [guid]::NewGuid().ToString('N') + '.lnk')
+        try {
+            $shortcut = $shell.CreateShortcut($temp)
+            $shortcut.TargetPath = $entry.target
+            $shortcut.Arguments = $entry.args
+            $shortcut.WorkingDirectory = $entry.directory
+            $shortcut.IconLocation = $entry.icon + ',0'
+            $shortcut.Save()
+            [IO.File]::Move($temp, $path)
+        } finally {
+            if (Test-Path -LiteralPath $temp -PathType Leaf) { [IO.File]::Delete($temp) }
+        }
+    }
+}
+"""
+    result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                            input=json.dumps(request), text=True, timeout=12, capture_output=True,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    if result.returncode == 2:
+        raise RuntimeError('Đã có một lối tắt khác trùng tên.')
+    if result.returncode == 4:
+        raise RuntimeError('Có nhiều lối tắt mang tên cũ của máy.')
+    if result.returncode:
+        raise RuntimeError('Windows chưa lưu được thay đổi cho lối tắt.')
+
+
+def queue_launch(index):
+    temp = DATA / f'launch-{uuid4().hex}.tmp'
+    try:
+        temp.write_text(str(index), encoding='ascii')
+        temp.replace(LAUNCH_REQUEST)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def take_launch():
+    claimed = LAUNCH_REQUEST.with_suffix('.claimed')
+    try:
+        LAUNCH_REQUEST.replace(claimed)
+    except FileNotFoundError:
+        return None
+    try:
+        if time.time() - claimed.stat().st_mtime <= 15:
+            raw = claimed.read_text(encoding='ascii')
+            if re.fullmatch(r'[1-9][0-9]{0,8}', raw):
+                return int(raw)
+    finally:
+        claimed.unlink(missing_ok=True)
+
+
+class Window:
+    def __init__(self, root):
+        self.root = root
+        self.monitor = display_monitor()
+        self.dpi = monitor_dpi(self.monitor)
+        self.fonts = {}
+        if IS_WINDOWS:
+            root.tk.call('tk', 'scaling', self.dpi / 72)
+        self.sdk = find_sdk()
+        self.machines, self.next_index, self.deleting = load_machines(self.sdk)
+        self.selected = self.machines[0] if self.machines else None
+        self.creating_machine = False
+        self.renaming_machine = None
+        self.delete_candidate = None
+        self.deletion = None
+        self.delete_failures = set()
+        self.shortcut_job = None
+        self.sdk_install_job = None
+        self.sdk_install_cancel = None
+        self.sdk_install_state = None
+        self.update_check_job = None
+        self.update_download_job = None
+        self.update_download_cancel = None
+        self.update_download_state = None
+        self.available_update = None
+        self.pending_update_installer = None
+        self.uninstaller = self.find_uninstaller()
+        self.analytics = AppAnalytics(DATA, APP_VERSION)
+        self.work = ThreadPoolExecutor(max_workers=4)
+        self.closing = False
+
+        root.title('VietDroid')
+        root.configure(bg=PAGE)
+        if IS_WINDOWS:
+            root.iconbitmap(default=str(APP_DIR / 'VietDroid.ico'))
+        else:
+            icon_png = APP_DIR / 'VietDroid-icon.png'
+            if icon_png.is_file():
+                with contextlib.suppress(tk.TclError):
+                    self._app_icon = tk.PhotoImage(file=str(icon_png))
+                    root.iconphoto(True, self._app_icon)
+        root.protocol('WM_DELETE_WINDOW', self.close)
+        self.progressing = False
+        self.progress_fraction = None
+        self.progress_job = None
+        self.progress_bounds = (0, 0, 0)
+        self.device_size = None
+        self.selected_box = None
+        self.list_name_width = None
+        self.art_dpi = None
+        self.icon_buttons = []
+
+        style = ttk.Style(root)
+        style.theme_use('clam')
+        style.configure('.', font=self.ui_font(11), background=PAGE)
+        self.theme_images = []
+        button_colors = (
+            ('TButton', '#243752', '#203047', '#416081', '#305579', TEXT),
+            ('Primary.TButton', '#1579D6', '#146FCA', '#359CE8', '#2291EB', 'white'),
+            ('Danger.TButton', '#342B42', '#2B2B40', '#966577', '#563954', '#FFB9BF'),
+            ('Utility.TButton', '#17243A', BANNER, '#25384F', '#273D59', TEXT),
+        )
+        for kind, top, base, edge, hover, foreground in button_colors:
+            self.style_surface(style, kind, top, base, edge, kind='Button', hover=hover)
+            ambient = BANNER if kind == 'Utility.TButton' else PAGE
+            style.configure(kind, background=ambient, foreground=foreground, padding=(10, 7),
+                            anchor='w' if kind == 'Utility.TButton' else 'center')
+            style.map(kind, background=[('disabled', ambient), ('active', ambient)],
+                      foreground=[('disabled', '#8FA2BB'), ('active', '#FFFFFF')])
+        self.style_surface(style, 'Performance.TFrame', '#1C2C45', CARD, '#466382')
+        self.style_surface(style, 'ActiveMachine.TFrame', '#1D3455', '#1B3050', '#4A6A90')
+        self.style_surface(style, 'Machines.TFrame', '#1D2E46', CARD, '#3C5877')
+        self.style_surface(style, 'StatePill.TLabel', '#264766', '#1B3552', '#58BCEB', kind='Label')
+        style.configure('StatePill.TLabel', background='#1D3556', foreground='#9CDDFF', font=self.ui_font(11, True), padding=(9, 2))
+        style.configure('Performance.TFrame', background=BANNER)
+        style.configure('TCombobox', padding=(6, 4), arrowsize=13, background='#243953', fieldbackground=PAGE,
+                        foreground=TEXT, arrowcolor=MUTED, bordercolor=CARD_BORDER, lightcolor=PAGE, darkcolor=PAGE)
+        style.configure('MachineName.TEntry', fieldbackground='#18263C', foreground=TEXT, insertcolor=TEXT,
+                        bordercolor=CARD_BORDER, lightcolor=PAGE, darkcolor=PAGE, padding=(8, 5))
+        style.map('TCombobox', fieldbackground=[('disabled', '#1B273B'), ('readonly', '#18263C')],
+                  foreground=[('disabled', '#8495AE'), ('readonly', TEXT)],
+                  selectbackground=[('readonly', '#18263C')], selectforeground=[('readonly', TEXT)])
+        for option, value in (('font', self.ui_font(11)), ('background', '#18263C'), ('foreground', TEXT),
+                              ('selectBackground', '#244B70'), ('selectForeground', 'white')):
+            root.option_add(f'*TCombobox*Listbox.{option}', value)
+        style.configure('TCheckbutton', background=CARD, foreground=TEXT, indicatorcolor=PAGE)
+        style.map('TCheckbutton', background=[('active', CARD)], foreground=[('disabled', '#8495AE')],
+                  indicatorcolor=[('selected', '#2395ED')])
+        style.configure('Machine.Treeview', rowheight=round(43 * self.dpi / 96), borderwidth=0,
+                        background='#17263C', fieldbackground='#17263C', foreground=TEXT, padding=0)
+        style.layout('Machine.Treeview', [('Treeview.treearea', {'sticky': 'nswe'})])
+        style.layout('Machine.Treeview.Item', [('Treeitem.padding', {'sticky': 'nswe', 'children': [
+            ('Treeitem.text', {'side': 'left', 'sticky': 'w'}),
+            ('Treeitem.image', {'side': 'left', 'sticky': 'w'}),
+        ]})])
+        style.configure('Machine.Treeview.Item', padding=(12, 0, 4, 0))
+        style.map('Machine.Treeview', background=[('selected', '#22486B')], foreground=[('selected', '#DFF3FF')])
+        style.configure('Vertical.TScrollbar', background='#304968', troughcolor=CARD, bordercolor=CARD,
+                        arrowcolor=MUTED, lightcolor='#304968', darkcolor='#304968', arrowsize=11)
+        sidebar = tk.Frame(root, bg=BANNER, padx=17, pady=14, highlightthickness=1, highlightbackground=CARD_BORDER)
+        sidebar.pack(side='left', fill='y')
+        self.logo_view = tk.Label(sidebar, bg=BANNER, borderwidth=0)
+        self.logo_view.pack(pady=(0, 3))
+        self.label(sidebar, 'VietDroid', 23, bg=BANNER, bold=True).pack()
+        self.label(sidebar, 'Android 14 · SDK 34 · CH Play', 10, MUTED, BANNER).pack(pady=(1, 11))
+        self.new_button = self.button(sidebar, '+ Tạo máy', self.show_create_panel, True)
+        self.new_button.pack(fill='x', pady=(0, 11))
+
+        performance = ttk.Frame(sidebar, style='Performance.TFrame', padding=(12, 10))
+        performance.pack(fill='x')
+        self.label(performance, 'Hiệu năng', 14, bold=True).pack(anchor='w', pady=(0, 5))
+        self.label(performance, 'Chế độ', 10, MUTED).pack(anchor='w')
+        self.profile = ttk.Combobox(performance, values=tuple(PROFILES), state='readonly', width=19)
+        self.profile.pack(fill='x', pady=(2, 4))
+        self.profile.bind('<<ComboboxSelected>>', self.profile_changed)
+        self.specs = self.label(performance, '', 10, '#BBD3E8', justify='left')
+        self.specs.pack(anchor='w', pady=(0, 6))
+        self.graphics_label = self.label(performance, 'Đồ họa', 10, MUTED)
+        self.graphics_label.pack(anchor='w')
+        self.graphics = ttk.Combobox(performance, values=tuple(GRAPHICS), state='readonly', width=19)
+        self.graphics.pack(fill='x', pady=(2, 5))
+        self.graphics.bind('<<ComboboxSelected>>', lambda _event: self.save_options())
+        self.sound = tk.BooleanVar()
+        self.audio = ttk.Checkbutton(performance, text='Bật âm thanh', variable=self.sound, command=self.save_options)
+        self.audio.pack(anchor='w')
+
+        self.sdk_button = self.button(sidebar, 'Chọn Android SDK', self.pick_sdk)
+        guide = self.button(sidebar, 'Hướng dẫn', lambda: self.open_text(APP_DIR / 'README.md'))
+        self.log_button = self.button(sidebar, 'Nhật ký máy', lambda: self.open_text(self.selected.log))
+        self.update_button = self.button(sidebar, 'Kiểm tra cập nhật', self.handle_update_click)
+        utility_icons = [(self.sdk_button, 'sdk'), (guide, 'book'), (self.log_button, 'log'),
+                         (self.update_button, 'restart')]
+        self.uninstall_button = None
+        if self.uninstaller is not None:
+            self.uninstall_button = self.button(sidebar, 'Gỡ cài đặt', self.uninstall_app)
+            utility_icons.append((self.uninstall_button, 'trash'))
+        for item, icon in utility_icons:
+            item.configure(style='Utility.TButton', compound='left')
+            self.icon_buttons.append((item, icon))
+            item.pack(fill='x', pady=(4, 0))
+        self.label(sidebar, f'v{APP_VERSION} · {APP_COPYRIGHT}', 9, MUTED, BANNER).pack(side='bottom', pady=(10, 0))
+
+        main = tk.Frame(root, bg=PAGE, padx=16, pady=13)
+        main.pack(side='left', fill='both', expand=True)
+        machine_actions = tk.Frame(main, bg=PAGE)
+        machine_actions.pack(fill='x', pady=(0, 9))
+        self.delete_button = self.button(machine_actions, 'Xóa máy', self.delete_selected)
+        self.delete_button.configure(style='Danger.TButton', compound='left')
+        self.icon_buttons.append((self.delete_button, 'trash'))
+        self.delete_button.pack(side='right')
+        self.shortcut_button = self.button(machine_actions, 'Thêm vào Desktop', self.add_shortcut)
+        self.shortcut_button.configure(compound='left')
+        self.icon_buttons.append((self.shortcut_button, 'plus'))
+        self.shortcut_button.pack(side='right', padx=(0, 7))
+
+        device = ttk.Frame(main, style='ActiveMachine.TFrame', padding=(15, 12))
+        device.pack(fill='x')
+        self.device_canvas = tk.Canvas(device, bg='#1B3050', height=round(155 * self.dpi / 96), highlightthickness=0)
+        self.device_canvas.pack(fill='x')
+        self.glow_image = tk.PhotoImage(master=root, file=str(APP_DIR / 'VietDroid-glow.png'))
+        self.device_glow = self.device_canvas.create_image(0, 0, image=self.glow_image)
+        self.device_phone = self.device_canvas.create_image(0, 0, anchor='nw')
+        self.device_title = self.device_canvas.create_text(0, 0, anchor='nw', fill=TEXT, font=self.ui_font(18, True))
+        self.stage = ttk.Label(self.device_canvas, style='StatePill.TLabel')
+        self.stage_window = self.device_canvas.create_window(0, 0, anchor='nw', window=self.stage)
+        self.progress_canvas = tk.Canvas(self.device_canvas, bg='#102037', highlightthickness=0, borderwidth=0)
+        self.progress_window = self.device_canvas.create_window(0, 0, anchor='nw', window=self.progress_canvas, state='hidden')
+        self.progress_track = self.progress_canvas.create_rectangle(0, 0, 0, 0, outline='#415B78')
+        self.progress_glow = self.progress_canvas.create_line(0, 0, 0, 0, fill='#327EAC', capstyle='round')
+        self.progress_bar = self.progress_canvas.create_line(0, 0, 0, 0, fill='#66D8FF', capstyle='round')
+        self.detail = self.device_canvas.create_text(0, 0, anchor='nw', fill='#D0DFF2', font=self.ui_font(11))
+        self.device_canvas.bind('<Configure>', self.paint_device)
+
+        controls = tk.Frame(main, bg=PAGE)
+        controls.pack(fill='x', pady=9)
+        self.start_button = self.button(controls, 'Khởi động', self.start, True)
+        self.stop_button = self.button(controls, 'Dừng', self.stop)
+        self.stop_button.configure(style='Danger.TButton')
+        self.play_button = self.button(controls, 'Mở CH Play', self.open_store)
+        self.apk_button = self.button(controls, 'Cài APK', self.install_apk)
+        self.cold_button = self.button(controls, 'Khởi động từ đầu', lambda: self.start(cold_boot=True))
+        controls_with_icons = ((self.start_button, 'start'), (self.stop_button, 'stop'), (self.play_button, 'play'),
+                               (self.apk_button, 'apk'), (self.cold_button, 'restart'))
+        for column, (item, icon) in enumerate(controls_with_icons):
+            controls.columnconfigure(column, weight=1)
+            item.configure(compound='top')
+            self.icon_buttons.append((item, icon))
+            item.grid(row=0, column=column, sticky='ew', padx=(0, 7 if column < 4 else 0), ipady=5)
+
+        machines = ttk.Frame(main, style='Machines.TFrame', padding=(13, 10))
+        machines.pack(fill='both', expand=True)
+        self.machine_heading = self.label(machines, 'Máy ảo', 14, bold=True)
+        self.machine_heading.pack(anchor='w', pady=(0, 6))
+        table = tk.Frame(machines, bg=CARD)
+        self.machine_table = table
+        table.pack(fill='both', expand=True)
+        self.selector = ttk.Treeview(table, columns=('model',), show='tree', height=3,
+                                     selectmode='browse', style='Machine.Treeview')
+        self.selector.column('#0', width=148, minwidth=100)
+        self.selector.column('model', width=250, minwidth=150, anchor='e')
+        scrollbar = ttk.Scrollbar(table, orient='vertical', command=self.selector.yview)
+        self.selector.pack(side='left', fill='both', expand=True)
+
+        scroll_position = None
+
+        def scroll_range(first, last):
+            nonlocal scroll_position
+            if scroll_position == (first, last):
+                return
+            scroll_position = (first, last)
+            scrollbar.set(first, last)
+            fits = float(first) == 0 and float(last) == 1
+            if fits and scrollbar.winfo_manager():
+                scrollbar.pack_forget()
+            elif not fits and not scrollbar.winfo_manager():
+                scrollbar.pack(side='right', fill='y', before=self.selector)
+            self.root.after_idle(self.highlight_selection)
+
+        self.selector.configure(yscrollcommand=scroll_range)
+        self.selector.bind('<<TreeviewSelect>>', self.select_row)
+        self.selector.bind('<Button-1>', self.click_rename)
+        self.selector.bind('<F2>', lambda _event: self.begin_rename(self.selector.focus()))
+        self.selected_outline = [tk.Frame(self.selector, bg='#60BCFC', borderwidth=0) for _ in range(4)]
+        self.selector.bind('<Configure>', self.update_list_geometry, add='+')
+        self.selector.bind('<<TreeviewSelect>>', lambda _event: self.highlight_selection(), add='+')
+
+        self.rename_panel = tk.Frame(machines, bg=CARD)
+        self.rename_entry = ttk.Entry(self.rename_panel, style='MachineName.TEntry')
+        self.rename_entry.pack(side='left', fill='x', expand=True, padx=(0, 7))
+        self.label(self.rename_panel, 'Tên máy', 10, MUTED).pack(side='left', before=self.rename_entry, padx=(0, 7))
+        self.button(self.rename_panel, 'Lưu', self.save_rename, True).pack(side='left', padx=(0, 7))
+        self.button(self.rename_panel, 'Hủy', self.cancel_rename).pack(side='left')
+        self.rename_entry.bind('<Return>', self.save_rename)
+        self.rename_entry.bind('<Escape>', self.cancel_rename)
+
+        self.delete_panel = tk.Frame(machines, bg=CARD)
+        self.delete_prompt = self.label(self.delete_panel, '', 10, MUTED, anchor='w', justify='left')
+        self.delete_prompt.pack(fill='x', pady=(0, 5))
+        self.delete_prompt.bind('<Configure>', lambda event: self.delete_prompt.configure(wraplength=event.width))
+        delete_actions = tk.Frame(self.delete_panel, bg=CARD)
+        delete_actions.pack(fill='x')
+        self.delete_code = tk.StringVar()
+        self.delete_entry = ttk.Entry(delete_actions, textvariable=self.delete_code, style='MachineName.TEntry')
+        self.delete_entry.pack(side='left', fill='x', expand=True, padx=(0, 7))
+        self.confirm_delete_button = self.button(delete_actions, 'Xóa hẳn', self.confirm_delete_selected)
+        self.confirm_delete_button.configure(style='Danger.TButton')
+        self.confirm_delete_button.pack(side='right')
+        self.button(delete_actions, 'Hủy', self.cancel_delete).pack(side='right', padx=(0, 7))
+        self.delete_entry.bind('<Escape>', self.cancel_delete)
+        self.delete_code.trace_add('write', self.refresh_delete_confirmation)
+
+        self.create_panel = tk.Frame(machines, bg=CARD)
+        search_row = tk.Frame(self.create_panel, bg=CARD)
+        search_row.pack(side='top', fill='x', pady=(0, 6))
+        self.label(search_row, 'Tìm mẫu', 10, MUTED).pack(side='left', padx=(0, 7))
+        self.model_search = tk.StringVar()
+        self.model_search_entry = ttk.Entry(search_row, textvariable=self.model_search, style='MachineName.TEntry')
+        self.model_count_label = self.label(search_row, f'{len(DEVICE_MODELS)} mẫu', 10, MUTED)
+        self.model_count_label.pack(side='right', padx=(7, 0))
+        self.model_search_entry.pack(side='left', fill='x', expand=True)
+        self.model_search_entry.bind('<Return>', lambda _event: self.confirm_create.invoke())
+        self.model_search.trace_add('write', self.filter_models)
+        create_actions = tk.Frame(self.create_panel, bg=CARD)
+        create_actions.pack(side='bottom', fill='x', pady=(7, 0))
+        self.confirm_create = self.button(create_actions, 'Tạo', self.add_machine, True)
+        self.confirm_create.pack(side='right')
+        self.button(create_actions, 'Hủy', self.cancel_create).pack(side='right', padx=(0, 7))
+        location_row = tk.Frame(self.create_panel, bg=CARD)
+        location_row.pack(side='bottom', fill='x', pady=(7, 0))
+        self.label(location_row, 'Nơi lưu', 10, MUTED).pack(side='left', padx=(0, 7))
+        self.create_location = tk.StringVar()
+        location_entry = ttk.Entry(location_row, textvariable=self.create_location, style='MachineName.TEntry')
+        self.button(location_row, 'Chọn…', self.choose_create_location).pack(side='right', padx=(7, 0))
+        location_entry.pack(side='left', fill='x', expand=True)
+        location_entry.bind('<Return>', lambda _event: self.confirm_create.invoke())
+        self.model_selector = ttk.Treeview(self.create_panel, show='tree', height=4,
+                                           selectmode='browse', style='Machine.Treeview')
+        self.model_selector.column('#0', width=300, minwidth=180)
+        model_scrollbar = ttk.Scrollbar(self.create_panel, orient='vertical', command=self.model_selector.yview)
+        model_scrollbar.pack(side='right', fill='y')
+        self.model_selector.configure(yscrollcommand=model_scrollbar.set)
+        self.model_selector.pack(side='left', fill='both', expand=True)
+        self.filter_models()
+        self.model_selector.bind('<Return>', lambda _event: self.confirm_create.invoke())
+        root.bind('<Escape>', self.cancel_create, add='+')
+
+        self.notice = self.label(main, '', 10, MUTED, PAGE, anchor='w', justify='left', wraplength=600)
+        self.notice.pack(fill='x', pady=(4, 0))
+        self.refresh_art()
+        self.rebuild_list()
+        root.bind('<Configure>', self.update_dpi, add='+')
+        root.after(1800, self.tick)
+
+    def show_centered(self):
+        root = self.root
+        root.update_idletasks()
+        area = monitor_work_area(root, self.monitor)
+        scale = self.dpi / 96
+        if IS_WINDOWS:
+            border = USER32.GetSystemMetricsForDpi(32, self.dpi) + USER32.GetSystemMetricsForDpi(92, self.dpi)
+            title_height = USER32.GetSystemMetricsForDpi(4, self.dpi)
+            extra_width, extra_height = 2 * border, 2 * border + title_height
+        else:
+            extra_width, extra_height = 16, 48
+        min_width, min_height = root.winfo_reqwidth(), root.winfo_reqheight()
+        width = min(max(round(980 * scale), min_width), area.right - area.left - extra_width)
+        height = min(max(round(620 * scale), min_height), area.bottom - area.top - extra_height)
+        x, y = centered_position(area, width + extra_width, height + extra_height)
+        root.minsize(min(min_width, width), min(min_height, height))
+        root.geometry(f'{width}x{height}+{x}+{y}')
+        root.deiconify()
+        if IS_WINDOWS:
+            USER32.GetAncestor.restype = wintypes.HWND
+            frame = USER32.GetAncestor(wintypes.HWND(root.winfo_id()), 2)  # GA_ROOT
+            dark_titlebar = wintypes.BOOL(True)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(frame), 20, ctypes.byref(dark_titlebar), ctypes.sizeof(dark_titlebar))
+
+    def update_dpi(self, event):
+        if not IS_WINDOWS or event.widget is not self.root:
+            return
+        dpi = USER32.GetDpiForWindow(self.root.winfo_id())
+        if dpi and dpi != self.dpi:
+            self.dpi = dpi
+            self.root.tk.call('tk', 'scaling', dpi / 72)
+            for (points, _bold), ui_font in self.fonts.items():
+                ui_font.configure(size=-round(points * dpi / 72))
+            ttk.Style(self.root).configure('Machine.Treeview', rowheight=round(43 * dpi / 96))
+            self.device_canvas.configure(height=round(155 * dpi / 96))
+            self.refresh_art()
+
+    def ui_font(self, points, bold=False):
+        key = (points, bold)
+        if key not in self.fonts:
+            self.fonts[key] = font.Font(root=self.root, family=UI_FONT_FAMILY, size=-round(points * self.dpi / 72),
+                                        weight='bold' if bold else 'normal')
+        return self.fonts[key]
+
+    def surface_image(self, top, bottom, edge, ambient, kind):
+        scale = self.dpi / 96
+        radius = round((8 if kind == 'Label' else 10) * scale)
+        # The ttk image element tiles its center. A wider tile avoids hundreds of small native blits.
+        width = round((512 if not kind else 192) * scale)
+        height = round((192 if not kind else 64) * scale)
+        upper = bytes.fromhex(top[1:])
+        lower = bytes.fromhex(bottom[1:])
+        border = bytes.fromhex(edge[1:])
+        background = bytes.fromhex(ambient[1:])
+        pixels = bytearray()
+        for y in range(height):
+            fraction = min(1, y / (32 * scale))
+            fill = tuple(a + (b - a) * fraction for a, b in zip(upper, lower))
+            dy = max(radius - y - .5, y + .5 - height + radius, 0)
+
+            def pixel(x):
+                dx = max(radius - x - .5, 0)
+                margin = min(radius - math.hypot(dx, dy), x + .5, y + .5, height - y - .5)
+                outer = min(1, max(0, margin + .5))
+                inner = min(1, max(0, margin - scale + .5))
+                return bytes(round(bg * (1 - outer) + fg * inner + line * (outer - inner))
+                             for bg, fg, line in zip(background, fill, border))
+
+            side = [pixel(x) for x in range(radius + 1)]
+            pixels.extend(b''.join(side))
+            pixels.extend(pixel(radius + 1) * (width - 2 * len(side)))
+            pixels.extend(b''.join(reversed(side)))
+        header = f'P6\n{width} {height}\n255\n'.encode('ascii')
+        image = tk.PhotoImage(master=self.root, data=header + pixels, format='PPM')
+        self.theme_images.append(image)
+        return image
+
+    def style_surface(self, style, name, top, base, edge, kind=None, hover=None):
+        compact = kind == 'Label'
+        ambient = '#1D3556' if compact else BANNER if name in ('Utility.TButton', 'Performance.TFrame') else PAGE
+        normal = self.surface_image(top, base, edge, ambient, kind)
+        element = f'{name}.surface'
+        options = ()
+        if hover:
+            active = self.surface_image(hover, base, '#70C9FF', ambient, kind)
+            pressed = self.surface_image(base, hover, '#65C4FF', ambient, kind)
+            disabled = self.surface_image('#202D43', '#1B283B', '#324760', ambient, kind)
+            options = (('disabled', disabled), ('pressed', pressed), ('active', active), ('focus', active))
+        border = round((9 if compact else 11) * self.dpi / 96)
+        style.element_create(element, 'image', normal, *options, border=border, width=0, height=0, sticky='nsew')
+        layout = {'sticky': 'nsew'}
+        if kind:
+            layout['children'] = [(f'{kind}.padding', {'sticky': 'nsew', 'children': [(f'{kind}.label', {'sticky': 'nsew'})]})]
+        style.layout(name, [(element, layout)])
+
+    def refresh_art(self):
+        dpi = min(ART_DPIS, key=lambda value: abs(value - self.dpi))
+        if dpi == self.art_dpi:
+            return
+        atlas = tk.PhotoImage(master=self.root, file=str(APP_DIR / 'VietDroid-ui.png'))
+        band = sum(round(104 * value / 96) for value in ART_DPIS if value < dpi)
+
+        def pixels(value):
+            return round(value * dpi / 96)
+
+        artwork = []
+
+        def cut(x, y, width, height):
+            image = tk.PhotoImage(master=self.root)
+            image.tk.call(image, 'copy', atlas, '-from', x, y, x + width, y + height)
+            artwork.append(image)
+            return image
+
+        logo = cut(0, band, pixels(80), pixels(80))
+        self.logo_view.configure(image=logo)
+        phone = cut(pixels(82), band, pixels(48), pixels(96))
+        self.device_canvas.itemconfigure(self.device_phone, image=phone)
+        size = pixels(20)
+        for button, icon in self.icon_buttons:
+            x = pixels(134) + size * ART_ICONS.index(icon)
+            normal = cut(x, band, size, size)
+            disabled = cut(x, band + pixels(24), size, size)
+            button.configure(image=(normal, 'disabled', disabled))
+        pencil_x = pixels(134) + size * ART_ICONS.index('pencil')
+        self.rename_art = cut(pencil_x, band, size, size)
+        for row in self.selector.get_children():
+            self.selector.item(row, image=self.rename_art)
+        self.artwork = artwork
+        self.art_dpi = dpi
+        self.list_name_width = None
+        self.update_list_geometry()
+
+    def paint_device(self, event):
+        size = event.width, event.height
+        if size != self.device_size:
+            self.device_size = size
+            self.device_canvas.coords(self.device_glow, event.width / 2, event.height / 2)
+            self.position_device_text(event.width)
+
+    def position_device_text(self, width):
+        canvas = self.device_canvas
+        scale = self.dpi / 96
+        x = round(76 * scale)
+        canvas.coords(self.device_title, 2, 0)
+        canvas.itemconfigure(self.device_title, width=max(1, width - 4))
+        stage_y = round(43 * scale)
+        title_box = canvas.bbox(self.device_title)
+        if width > 4 and title_box:
+            stage_y = max(stage_y, title_box[3] + round(5 * scale))
+        canvas.coords(self.device_phone, round(8 * scale), stage_y)
+        canvas.coords(self.stage_window, x, stage_y)
+        detail_y = stage_y + self.stage.winfo_reqheight() + round(8 * scale)
+        if self.progressing:
+            height = round(7 * scale)
+            track_width = max(height, width - x - 8)
+            canvas.coords(self.progress_window, x, detail_y)
+            canvas.itemconfigure(self.progress_window, width=track_width, height=height)
+            self.progress_canvas.coords(self.progress_track, 0, 0, track_width - 1, height - 1)
+            self.progress_canvas.itemconfigure(self.progress_glow, width=round(5 * scale))
+            self.progress_canvas.itemconfigure(self.progress_bar, width=round(3 * scale))
+            self.progress_bounds = (height / 2, track_width - height / 2, height / 2)
+            if self.progress_fraction is not None:
+                left, right, y = self.progress_bounds
+                if right > left:
+                    end = left + (right - left) * max(0.02, min(self.progress_fraction, 1.0))
+                    self.progress_canvas.coords(self.progress_glow, left, y, end, y)
+                    self.progress_canvas.coords(self.progress_bar, left, y, end, y)
+            detail_y += height + round(8 * scale)
+        canvas.coords(self.detail, x, detail_y)
+        canvas.itemconfigure(self.detail, width=max(1, width - x - 8))
+
+    def update_progress(self, progressing, fraction=None):
+        was_progressing = self.progressing
+        self.progress_fraction = fraction
+        if progressing != self.progressing:
+            self.progressing = progressing
+            self.position_device_text(self.device_canvas.winfo_width())
+            self.device_canvas.itemconfigure(self.progress_window, state='normal' if progressing else 'hidden')
+        if not progressing:
+            if self.progress_job is not None:
+                self.root.after_cancel(self.progress_job)
+                self.progress_job = None
+            return
+        if fraction is not None:
+            if self.progress_job is not None:
+                self.root.after_cancel(self.progress_job)
+                self.progress_job = None
+            left, right, y = self.progress_bounds
+            if right > left:
+                end = left + (right - left) * max(0.02, min(fraction, 1.0))
+                self.progress_canvas.coords(self.progress_glow, left, y, end, y)
+                self.progress_canvas.coords(self.progress_bar, left, y, end, y)
+            return
+        if not was_progressing or self.progress_job is None:
+            self.progress_epoch = time.monotonic()
+            self.animate_progress()
+
+    def animate_progress(self):
+        if self.progress_fraction is not None or not self.progressing:
+            self.progress_job = None
+            return
+        if not self.progress_canvas.winfo_viewable():
+            self.progress_job = self.root.after(100, self.animate_progress)
+            return
+        left, right, y = self.progress_bounds
+        length = right - left
+        segment = length * .24
+        phase = (time.monotonic() - self.progress_epoch) % 1.65 / 1.65
+        head = left + phase * (length + segment)
+        start, end = max(left, head - segment), min(right, head)
+        self.progress_canvas.coords(self.progress_glow, start, y, end, y)
+        self.progress_canvas.coords(self.progress_bar, start, y, end, y)
+        self.progress_job = self.root.after(16, self.animate_progress)
+
+    def highlight_selection(self):
+        rows = self.selector.selection()
+        box = (self.selector.bbox(rows[0]) or None) if rows else None
+        if box == self.selected_box:
+            return
+        self.selected_box = box
+        if box:
+            x, y, width, height = box
+            for line, (left, top, line_width, line_height) in zip(self.selected_outline, (
+                (x, y, width, 1), (x, y + height - 1, width, 1),
+                (x, y, 1, height), (x + width - 1, y, 1, height),
+            )):
+                line.place(x=left, y=top, width=line_width, height=line_height)
+        else:
+            for line in self.selected_outline:
+                line.place_forget()
+
+    def label(self, parent, text, size, color=TEXT, bg=CARD, bold=False, **options):
+        return tk.Label(parent, text=text, bg=bg, fg=color, font=self.ui_font(size, bold), **options)
+
+    @staticmethod
+    def button(parent, title, command, primary=False):
+        return ttk.Button(parent, text=title, command=command, style='Primary.TButton' if primary else 'TButton')
+
+    def can_switch(self):
+        return not self.closing and not any(machine.running or machine.busy for machine in self.machines)
+
+    def model_label(self, machine):
+        model = DEVICE_MODELS[machine.model_id]
+        return model.label if machine.report_model else f'Màn hình {model.name}'
+
+    def list_label(self, name):
+        available = self.selector.column('#0', 'width') - self.rename_art.width() - 20
+        font = self.ui_font(11)
+        if font.measure(name) <= available:
+            return name
+        while name and font.measure(name + '…') > available:
+            name = name[:-1]
+        return name.rstrip() + '…'
+
+    def update_list_geometry(self, _event=None):
+        width = self.selector.column('#0', 'width')
+        if width != self.list_name_width:
+            self.list_name_width = width
+            for machine in self.machines:
+                row = str(machine.index)
+                if self.selector.exists(row):
+                    self.selector.item(row, text=self.list_label(machine.name))
+        self.highlight_selection()
+
+    def rebuild_list(self):
+        self.selector.delete(*self.selector.get_children())
+        for machine in self.machines:
+            model = DEVICE_MODELS[machine.model_id].name
+            if not machine.report_model:
+                model = f'Màn hình {model}'
+            self.selector.insert('', 'end', iid=str(machine.index), text=self.list_label(machine.name),
+                                 image=self.rename_art, values=(model,))
+        self.select_machine(self.selected)
+
+    def select_machine(self, machine):
+        if self.delete_candidate is not None and self.delete_candidate is not machine:
+            self.clear_notice()
+        self.selected = machine
+        if machine:
+            row = str(machine.index)
+            self.selector.selection_set(row)
+            self.selector.focus(row)
+            self.selector.see(row)
+        self.show_machine()
+
+    def select_row(self, _event):
+        rows = self.selector.selection()
+        if not rows:
+            return
+        if not self.can_switch():
+            if self.selected and rows != (str(self.selected.index),):
+                self.selector.selection_set(str(self.selected.index))
+            return
+        machine = next((entry for entry in self.machines if str(entry.index) == rows[0]), None)
+        if machine and machine is not self.selected:
+            self.cancel_rename()
+            self.clear_notice()
+            self.select_machine(machine)
+
+    def click_rename(self, event):
+        if self.selector.identify_column(event.x) == '#0' and self.selector.identify_element(event.x, event.y) == 'image':
+            row = self.selector.identify_row(event.y)
+            if row:
+                return self.begin_rename(row)
+
+    def begin_rename(self, row):
+        machine = next((entry for entry in self.machines if str(entry.index) == row), None)
+        if not machine or self.closing or self.creating_machine:
+            return
+        if self.shortcut_job:
+            self.notice.configure(text='Đợi VietDroid cập nhật lối tắt rồi thử đổi tên lại.')
+            return 'break'
+        self.clear_notice()
+        if self.can_switch() and machine is not self.selected:
+            self.select_machine(machine)
+        self.renaming_machine = machine
+        self.rename_entry.delete(0, 'end')
+        self.rename_entry.insert(0, machine.name)
+        self.rename_entry.select_range(0, 'end')
+        self.rename_panel.pack(fill='x', before=self.machine_table, pady=(0, 6))
+        self.rename_entry.focus_set()
+        self.refresh()
+        return 'break'
+
+    def cancel_rename(self, _event=None):
+        if self.renaming_machine:
+            self.renaming_machine = None
+            self.rename_panel.pack_forget()
+            self.clear_notice()
+            self.selector.focus_set()
+            self.refresh()
+        return 'break'
+
+    def save_rename(self, _event=None):
+        machine = self.renaming_machine
+        if not machine or self.closing or self.shortcut_job:
+            return 'break'
+        name = machine_name(self.rename_entry.get())
+        if not name:
+            self.notice.configure(text=f'Nhập tên từ 1 đến {MAX_MACHINE_NAME} ký tự, hợp lệ cho tên tệp Windows.')
+            return 'break'
+        if any(entry is not machine and entry.name.casefold() == name.casefold() for entry in self.machines):
+            self.notice.configure(text='Tên này đã được dùng cho một máy khác.')
+            return 'break'
+        previous = machine.name
+        machine.name = name
+        try:
+            self.save_machines()
+        except OSError:
+            machine.name = previous
+            self.notice.configure(text='Chưa lưu được tên máy. Hãy thử lại.')
+            return 'break'
+        window = machine.window_handle() if machine.running else None
+        if window:
+            machine.update_window_title(window)
+        self.selector.item(str(machine.index), text=self.list_label(name))
+        self.cancel_rename()
+        self.show_machine()
+        self.notice.configure(text=f'Đã lưu tên “{name}”. Đang kiểm tra lối tắt…')
+        self.shortcut_job = (name, False, self.work.submit(update_machine_shortcuts, machine.index, name, previous_name=previous))
+        self.refresh()
+        return 'break'
+
+    def clear_notice(self):
+        if self.delete_candidate is not None:
+            self.delete_candidate = None
+            self.delete_panel.pack_forget()
+            self.delete_code.set('')
+        self.notice.configure(text='')
+
+    def update_specs(self, profile):
+        machine = self.selected
+        display = machine.display_settings(profile)
+        model = DEVICE_MODELS[machine.model_id]
+        modem = 'Giới hạn LTE' if model.cellular_speed == 'lte' else 'Tốc độ đầy đủ'
+        memory = f'{profile.memory:,}'.replace(',', '.')
+        snapshot = ' · Snapshot' if profile.quick_boot and machine.renderer != 'software' else ''
+        gpu_note = ' · Vulkan' if machine.renderer == 'host' else ''
+        weak_note = ' · Tự động máy yếu' if is_weak_host() and machine.profile == 'Siêu nhẹ' else ''
+        self.specs.configure(text=f'{machine.allocated_cores(profile)} nhân CPU ảo · {memory} MB RAM{snapshot}\n'
+                                  f'{display.width} × {display.height} · {display.density} dpi · {display.refresh_rate} Hz{gpu_note}\n'
+                                  f'Mạng ảo · {modem}{weak_note}')
+
+    def update_graphics_label(self):
+        renderer = self.selected.renderer if self.selected else None
+        label = {'software': 'CPU', 'host': 'GPU Windows', 'opengl': 'GPU Windows · OpenGL'}.get(renderer)
+        self.graphics_label.configure(text=f'Đồ họa · {label}' if label else 'Đồ họa')
+
+    def show_machine(self):
+        machine = self.selected
+        self.device_canvas.itemconfigure(self.device_title, text=f'{machine.name} · {self.model_label(machine)}' if machine else 'Chưa có máy ảo')
+        if self.device_size:
+            self.position_device_text(self.device_size[0])
+        self.profile.set(machine.profile if machine else '')
+        self.graphics.set(machine.graphics if machine else '')
+        self.update_graphics_label()
+        self.sound.set(bool(machine and machine.audio))
+        if machine:
+            self.update_specs(PROFILES[machine.profile])
+        else:
+            self.specs.configure(text='')
+        self.refresh()
+
+    def show_create_panel(self):
+        if not self.can_switch():
+            return
+        if not self.creating_machine:
+            self.cancel_rename()
+            self.clear_notice()
+            self.creating_machine = True
+            self.machine_table.pack_forget()
+            default = DEFAULT_NEW_AVDS if Path(DEFAULT_NEW_AVDS.anchor).is_dir() else AVDS
+            self.create_location.set(str(default))
+            self.model_search.set('')
+            self.create_panel.pack(fill='both', expand=True)
+            self.model_selector.selection_set(DEFAULT_MODEL)
+            self.model_selector.focus(DEFAULT_MODEL)
+            self.model_selector.see(DEFAULT_MODEL)
+            self.refresh()
+        self.model_search_entry.focus_set()
+
+    def filter_models(self, *_args):
+        query = self.model_search.get().strip().casefold()
+        current = self.model_selector.selection()
+        selected_id = current[0] if current else DEFAULT_MODEL
+        self.model_selector.delete(*self.model_selector.get_children())
+        matched = []
+        for model_id, model in DEVICE_MODELS.items():
+            haystack = f'{model.label} {model.manufacturer} {model_id}'.casefold()
+            if not query or query in haystack:
+                self.model_selector.insert('', 'end', iid=model_id, text=model.label)
+                matched.append(model_id)
+        total = len(DEVICE_MODELS)
+        count_text = f'{len(matched)}/{total} mẫu' if query else f'{total} mẫu'
+        self.model_count_label.configure(text=count_text)
+        if matched:
+            target = selected_id if selected_id in matched else matched[0]
+            self.model_selector.selection_set(target)
+            self.model_selector.focus(target)
+            self.model_selector.see(target)
+
+    def choose_create_location(self):
+        initial = Path(self.create_location.get())
+        if not initial.is_absolute() or not initial.is_dir():
+            initial = Path(initial.anchor) if initial.anchor else DATA
+        folder = filedialog.askdirectory(parent=self.root, initialdir=initial if initial.is_dir() else DATA,
+                                         title='Chọn thư mục lưu máy ảo', mustexist=True)
+        if folder:
+            self.create_location.set(folder)
+
+    def cancel_create(self, _event=None):
+        if not self.creating_machine:
+            return
+        self.creating_machine = False
+        self.clear_notice()
+        self.create_panel.pack_forget()
+        self.machine_table.pack(fill='both', expand=True)
+        self.selector.focus_set()
+        self.refresh()
+        return 'break'
+
+    def add_machine(self):
+        if not self.creating_machine or not self.can_switch():
+            return
+        selection = self.model_selector.selection()
+        if not selection:
+            self.notice.configure(text='Chọn một dòng máy để tiếp tục.')
+            return
+        model_id = selection[0]
+        index = self.next_index
+        try:
+            home = storage_home(self.create_location.get().strip())
+            if not Path(home.anchor).is_dir():
+                raise OSError(f'Không tìm thấy ổ đĩa hoặc thư mục gốc {home.anchor}.')
+            home = home.resolve()
+            if any(path.suffix.lower() == '.avd' for path in (home, *home.parents)):
+                raise ValueError('Hãy chọn thư mục bên ngoài thư mục dữ liệu của các máy ảo (.avd).')
+            home.mkdir(parents=True, exist_ok=True)
+            if home == AVDS.resolve():
+                home = AVDS
+            radio = RadioProfile.create(index, (entry.radio for entry in self.machines))
+        except (OSError, ValueError) as error:
+            self.notice.configure(text=f'Chưa tạo được máy Android. {error}')
+            return
+        settings = {'model': model_id, 'report_model': True, 'guest_serial': 'VD' + uuid4().hex[:16].upper(),
+                    'build_key': uuid4().hex[:16], 'radio': radio._asdict(), 'avd_home': str(home)}
+        machine = Android(self.sdk, index, settings)
+        used_names = {entry.name.casefold() for entry in self.machines}
+        default_name = machine.name
+        suffix = 2
+        while machine.name.casefold() in used_names:
+            machine.name = f'{default_name} ({suffix})'
+            suffix += 1
+        try:
+            with machine.reserve_storage():
+                self.machines.append(machine)
+                self.next_index += 1
+                try:
+                    self.save_machines()
+                except OSError:
+                    self.machines.pop()
+                    self.next_index -= 1
+                    raise
+        except (OSError, ValueError) as error:
+            self.notice.configure(text=f'Chưa lưu được máy Android. {error}')
+            return
+        self.selected = machine
+        self.analytics.track('machine_create', model_id=model_id, profile=machine.profile)
+        self.cancel_create()
+        self.rebuild_list()
+
+    def delete_selected(self):
+        machine = self.selected
+        if (not machine or self.delete_candidate or not self.can_switch()
+                or self.creating_machine or self.renaming_machine):
+            return
+        self.clear_notice()
+        self.delete_candidate = machine
+        self.delete_prompt.configure(text=f'Nhập xoamay_{machine.name} để xóa máy và toàn bộ dữ liệu Android của máy này.')
+        self.delete_code.set('')
+        self.delete_panel.pack(fill='x', before=self.machine_table, pady=(0, 6))
+        self.delete_entry.focus_set()
+        self.refresh()
+
+    def delete_confirmed(self):
+        machine = self.delete_candidate
+        return (machine is not None and machine is self.selected and self.can_switch()
+                and not self.creating_machine and not self.renaming_machine
+                and unicodedata.normalize('NFC', self.delete_code.get()) == f'xoamay_{machine.name}')
+
+    def refresh_delete_confirmation(self, *_args):
+        self.confirm_delete_button.state(['!disabled' if self.delete_confirmed() else 'disabled'])
+
+    def cancel_delete(self, _event=None):
+        self.clear_notice()
+        self.selector.focus_set()
+        self.refresh()
+        return 'break'
+
+    def confirm_delete_selected(self):
+        if not self.delete_confirmed():
+            return
+        machine = self.delete_candidate
+        position = self.machines.index(machine)
+        self.machines.pop(position)
+        self.deleting[machine.index] = PendingDeletion(machine.name, machine.avd_home, machine.build_key)
+        try:
+            self.save_machines()
+        except OSError as error:
+            self.deleting.pop(machine.index)
+            self.machines.insert(position, machine)
+            self.notice.configure(text=f'Chưa xóa được {machine.name}. {error}')
+            return
+        self.clear_notice()
+        self.selected = self.machines[min(position, len(self.machines) - 1)] if self.machines else None
+        self.rebuild_list()
+        self.notice.configure(text=f'Đang xóa dữ liệu của {machine.name}…')
+        self.poll_deletions()
+
+    def poll_deletions(self):
+        if self.deletion:
+            index, future = self.deletion
+            if not future.done():
+                return
+            self.deletion = None
+            pending = self.deleting[index]
+            try:
+                future.result()
+                self.deleting.pop(index)
+                try:
+                    self.save_machines()
+                except OSError:
+                    self.deleting[index] = pending
+                    raise
+            except (OSError, ValueError):
+                self.delete_failures.add(index)
+                self.notice.configure(text=f'Dữ liệu của {pending.name} chưa xóa hết. VietDroid sẽ thử lại khi mở lần sau.')
+            else:
+                self.notice.configure(text=f'Đã xóa {pending.name} và dữ liệu của máy đó.')
+        index = next((entry for entry in self.deleting if entry not in self.delete_failures), None)
+        if index is not None:
+            self.deletion = (index, self.work.submit(purge_machine, index, self.deleting[index]))
+
+    def add_shortcut(self):
+        machine = self.selected
+        if not machine or self.shortcut_job or self.closing:
+            return
+        self.clear_notice()
+        self.shortcut_job = (machine.name, True, self.work.submit(update_machine_shortcuts, machine.index, machine.name, create=True))
+        self.refresh()
+
+    def open_requested(self, index):
+        self.root.deiconify()
+        self.root.lift()
+        self.clear_notice()
+        machine = next((entry for entry in self.machines if entry.index == index), None)
+        if not machine:
+            self.notice.configure(text=f'Máy {index} không còn trong danh sách.')
+        elif machine.running:
+            machine.reveal_window()
+        elif not self.can_switch() or self.root.grab_current():
+            self.notice.configure(text=f'Hãy dừng máy đang chạy hoặc hoàn tất thao tác trước khi mở {machine.name}.')
+        else:
+            self.cancel_rename()
+            self.cancel_create()
+            self.select_machine(machine)
+            if machine.installed:
+                self.start()
+
+    def profile_changed(self, _event):
+        selected_name = self.profile.get()
+        profile = PROFILES[selected_name]
+        self.sound.set(profile.audio)
+        if selected_name == 'Chơi game':
+            self.graphics.set('GPU của máy')
+        self.save_options()
+        self.update_specs(profile)
+
+    def save_options(self):
+        machine = self.selected
+        machine.profile = self.profile.get()
+        machine.graphics = self.graphics.get()
+        machine.audio = self.sound.get()
+        self.update_graphics_label()
+        self.update_specs(PROFILES[machine.profile])
+        try:
+            self.save_machines()
+        except OSError as error:
+            messagebox.showwarning('VietDroid', str(error), parent=self.root)
+
+    def save_machines(self):
+        data = {'next_index': self.next_index, 'deleting': sorted(self.deleting),
+                'machines': [machine.settings() for machine in self.machines]}
+        deleting_names = {str(index): entry.name for index, entry in self.deleting.items() if entry.name != f'Máy {index}'}
+        if deleting_names:
+            data['deleting_names'] = deleting_names
+        deleting_storage = {str(index): {'avd_home': str(entry.home), 'key': entry.key}
+                            for index, entry in self.deleting.items() if entry.home != AVDS}
+        if deleting_storage:
+            data['deleting_storage'] = deleting_storage
+        write_text(MACHINES, json.dumps(data, ensure_ascii=False, indent=2))
+
+    def refresh(self):
+        if self.creating_machine:
+            heading = 'Chọn dòng máy'
+        else:
+            running_count = sum(entry.running for entry in self.machines)
+            heading = f'Máy ảo ({running_count}/{len(self.machines)})'
+        if self.machine_heading.cget('text') != heading:
+            self.machine_heading.configure(text=heading)
+
+        machine = self.selected
+        sdk_installing = self.sdk_install_job is not None
+        updating = self.update_download_job is not None
+        busy_overlay = sdk_installing or updating
+        running = bool(machine and machine.running)
+        installed = bool(machine and machine.installed)
+        editable = bool(machine and not self.closing and not busy_overlay and not machine.busy and not running)
+        available = bool(machine and not self.closing and not busy_overlay and not machine.busy and running)
+        connected = available and machine.booted
+        can_switch_machine = self.can_switch() and not busy_overlay
+        can_manage = can_switch_machine and not self.creating_machine and not self.renaming_machine
+        title, message = machine.status if machine else ('', 'Bấm Tạo máy để thêm một máy Android.')
+        progress_fraction = None
+        if updating and self.update_download_state is not None:
+            title, message, progress_fraction = self.update_download_state
+        elif sdk_installing and self.sdk_install_state is not None:
+            title, message, progress_fraction = self.sdk_install_state
+        elif machine and not installed and not machine.busy and not running:
+            title = 'Chưa cài Android 14'
+            message = 'Bấm Cài Android 14 để tự động tải và cài Android 14 (~2 GB), không cần Android Studio.'
+        if connected and IS_WINDOWS:
+            window = machine.window_handle()
+            if window and USER32.IsHungAppWindow(window):
+                title, message = 'Cửa sổ Android đang treo', 'Bấm Dừng để đóng máy, sau đó khởi động lại.'
+                connected = False
+        if self.stage.cget('text') != title:
+            self.stage.configure(text=title)
+        if self.device_canvas.itemcget(self.detail, 'text') != message:
+            self.device_canvas.itemconfigure(self.detail, text=message)
+        if busy_overlay:
+            self.update_progress(True, progress_fraction)
+        else:
+            self.update_progress(title in ('Đang mở Android', 'Đang khởi động', 'Đang chờ Android'))
+        settings_state = 'readonly' if editable else 'disabled'
+        for choice in (self.profile, self.graphics):
+            if str(choice.cget('state')) != settings_state:
+                choice.configure(state=settings_state)
+        selectmode = 'browse' if can_switch_machine else 'none'
+        if str(self.selector.cget('selectmode')) != selectmode:
+            self.selector.configure(selectmode=selectmode)
+        start_text = 'Cài Android 14' if (sdk_installing or (machine and not installed)) else 'Khởi động'
+        if self.start_button.cget('text') != start_text:
+            self.start_button.configure(text=start_text)
+        stop_text = 'Hủy tải' if busy_overlay else 'Dừng'
+        if self.stop_button.cget('text') != stop_text:
+            self.stop_button.configure(text=stop_text)
+        update_text = (f'Cập nhật {self.available_update.version}' if self.available_update is not None
+                       else ('Đang kiểm tra…' if self.update_check_job is not None else 'Kiểm tra cập nhật'))
+        if self.update_button.cget('text') != update_text:
+            self.update_button.configure(text=update_text)
+        play_text = 'Hiện Android' if machine and machine.awaiting_ui else 'Mở CH Play'
+        if self.play_button.cget('text') != play_text:
+            self.play_button.configure(text=play_text)
+        for button, active in (
+            (self.audio, editable), (self.sdk_button, can_manage), (self.new_button, can_switch_machine),
+            (self.confirm_create, self.creating_machine and can_switch_machine),
+            (self.delete_button, machine and can_manage and self.delete_candidate is None),
+            (self.log_button, machine),
+            (self.update_button, not self.closing and not busy_overlay and self.update_check_job is None),
+            (self.uninstall_button, not self.closing and not busy_overlay and not any(entry.busy for entry in self.machines)),
+            (self.shortcut_button, machine and not self.creating_machine and not self.renaming_machine and not self.closing and not self.shortcut_job),
+            (self.start_button, can_manage and (installed or not busy_overlay)),
+            (self.cold_button, can_manage and installed and PROFILES[machine.profile].quick_boot
+             and machine.renderer != 'software'),
+            (self.stop_button, busy_overlay or available),
+            (self.play_button, connected or (available and machine.awaiting_ui)), (self.apk_button, connected),
+        ):
+            if button is None:
+                continue
+            disabled = not active
+            if button.instate(('disabled',)) != disabled:
+                button.state(['disabled' if disabled else '!disabled'])
+        if self.delete_candidate:
+            self.refresh_delete_confirmation()
+
+    def submit(self, machine, task, progress, success, reap=False, reveal=False, show_error=True):
+        if machine.busy or self.closing:
+            return
+        machine.busy = True
+        machine.status = progress
+        self.refresh()
+        future = self.work.submit(task)
+
+        def finish():
+            if not future.done():
+                self.root.after(120, finish)
+                return
+            machine.busy = False
+            try:
+                future.result()
+            except Exception as error:
+                machine.status = ('Thao tác chưa hoàn tất', str(error))
+                if show_error:
+                    messagebox.showwarning(f'VietDroid · {machine.name}', str(error), parent=self.root)
+            else:
+                if reap:
+                    machine.reap()
+                if reveal:
+                    machine.reveal_window()
+                machine.status = success
+            self.refresh()
+
+        self.root.after(120, finish)
+
+    def start(self, cold_boot=False):
+        machine = self.selected
+        if not machine or not self.can_switch() or self.sdk_install_job is not None:
+            return
+        if not machine.installed:
+            self.start_sdk_setup()
+            return
+        self.clear_notice()
+        previous_radio = machine.radio
+        previous_build_key = machine.build_key
+        if previous_radio is None or previous_radio.imei is None or previous_build_key is None:
+            try:
+                profiles = [entry.radio for entry in self.machines]
+                machine.radio = (previous_radio.with_imei(profiles) if previous_radio
+                                 else RadioProfile.create(machine.index, profiles))
+                if previous_build_key is None:
+                    machine.build_key = uuid4().hex[:16]
+                self.save_machines()
+            except (OSError, ValueError) as error:
+                machine.radio = previous_radio
+                machine.build_key = previous_build_key
+                machine.status = ('Chưa lưu được thông tin máy', str(error))
+                self.refresh()
+                return
+        machine.reap()
+        profile = PROFILES[machine.profile]
+        graphics = machine.renderer
+        audio = machine.audio
+        self.submit(machine, lambda: machine.start(profile, graphics, audio, cold_boot),
+                    ('Đang mở Android', 'Đang kiểm tra tăng tốc ảo hóa.'),
+                    ('Đang khởi động', 'Đợi màn hình chính của Android xuất hiện.'), show_error=False)
+        self.analytics.track('machine_start', model_id=machine.model_id, profile=machine.profile,
+                             graphics=graphics, cold_boot=cold_boot)
+
+    def tick(self):
+        if not self.closing:
+            try:
+                requested = take_launch()
+            except OSError:
+                requested = None
+            if requested is not None:
+                self.open_requested(requested)
+            self.poll_deletions()
+            if self.shortcut_job and self.shortcut_job[2].done():
+                name, created, future = self.shortcut_job
+                self.shortcut_job = None
+                try:
+                    future.result()
+                except Exception as error:
+                    prefix = 'Chưa tạo được lối tắt.' if created else f'Đã lưu tên “{name}”. Lối tắt chưa đổi tên.'
+                    self.notice.configure(text=f'{prefix} {error}')
+                else:
+                    message = f'Đã thêm lối tắt VietDroid - {name} lên Desktop.' if created else f'Đã lưu tên “{name}”.'
+                    self.notice.configure(text=message)
+            for machine in self.machines:
+                self.poll_machine(machine)
+            self.refresh()
+        self.root.after(1800, self.tick)
+
+    def poll_machine(self, machine):
+        if machine.busy or machine.process is None:
+            return
+        if not machine.running:
+            failed = machine.process.returncode != 0 or machine.qemu_abort_logged()
+            machine.reap()
+            machine.status = (('Android thoát do lỗi', 'Xem Nhật ký máy hoặc bấm Khởi động để mở lại.') if failed
+                              else ('Android đã dừng', 'Bấm Khởi động để mở lại.'))
+            return
+        if not machine.abort_cleanup_attempted and machine.qemu_abort_logged():
+            machine.abort_cleanup_attempted = True
+            self.submit(machine, machine.close_aborted_qemu,
+                        ('QEMU gặp lỗi', 'Đang đóng tiến trình máy ảo đã sập.'),
+                        ('Đã đóng máy ảo gặp lỗi', 'Bạn có thể bấm Khởi động để mở lại máy này.'),
+                        reap=True, show_error=False)
+            return
+        window = machine.window_handle()
+        if window:
+            machine.update_window_title(window)
+            if not machine.window_centered:
+                monitor = display_monitor(self.root.winfo_id())
+                area = monitor_work_area(self.root, monitor)
+                machine.center_window(window, area)
+        if not machine.booted and machine.probe is None:
+            machine.probe = self.work.submit(machine.ready)
+        elif machine.probe is not None and machine.probe.done():
+            try:
+                readiness = machine.probe.result()
+            except OSError:
+                readiness = 'starting'
+            machine.probe = None
+            machine.awaiting_ui = readiness == 'waiting'
+            if readiness == 'ready':
+                machine.booted = True
+                machine.status = ('Android sẵn sàng', 'Mở CH Play để tìm và cài ứng dụng.')
+            elif readiness == 'waiting':
+                machine.status = ('Android đang chậm phản hồi', 'Bấm Wait trong cửa sổ Android để tiếp tục.')
+            elif readiness == 'model_mismatch':
+                model = DEVICE_MODELS[machine.model_id].label
+                machine.status = ('Model Android chưa đúng', f'Android chưa nhận {model}. Hãy dừng máy và khởi động từ đầu.')
+            elif readiness == 'device_name_error':
+                machine.status = ('Chưa cập nhật được tên trong Cài đặt', 'Android đã nhận model, đang thử cập nhật lại tên máy.')
+            elif readiness == 'fingerprint_mismatch':
+                machine.status = ('Fingerprint chưa đúng', 'Android chưa nạp fingerprint của máy. Hãy dừng máy và khởi động từ đầu.')
+            elif readiness == 'serial_mismatch':
+                machine.status = ('Serial Android chưa đúng', 'Dừng máy rồi khởi động từ đầu để nạp đúng serial.')
+            elif time.monotonic() - machine.started > 120:
+                machine.status = ('Đang chờ Android', 'Mở Nhật ký máy để xem tiến trình.')
+
+    def start_sdk_setup(self, automatic=False):
+        if self.sdk_install_job is not None or self.closing:
+            return
+        if Android(self.sdk).installed:
+            return
+        self.clear_notice()
+        cancel = threading.Event()
+        self.sdk_install_cancel = cancel
+        self.sdk_install_state = ('Đang chuẩn bị cài Android 14', 'Đang kết nối máy chủ Google Android SDK…', 0.02)
+
+        def on_progress(title, detail, fraction):
+            self.sdk_install_state = (title, detail, fraction)
+
+        future = self.work.submit(install_android_sdk, self.sdk, cancel, on_progress)
+        self.sdk_install_job = future
+        self.analytics.track('android_setup_start', automatic=automatic)
+        if automatic:
+            self.notice.configure(text='Máy chưa có Android 14. VietDroid đang tự động tải và cài đặt (~2 GB)…')
+        self.refresh()
+
+        def poll_setup():
+            if not future.done():
+                self.refresh()
+                self.root.after(150, poll_setup)
+                return
+            self.sdk_install_job = None
+            self.sdk_install_cancel = None
+            self.sdk_install_state = None
+            try:
+                installed_sdk = future.result()
+            except SetupCancelled:
+                self.notice.configure(text='Đã tạm dừng tải Android 14. Bấm Cài Android 14 để tải tiếp phần còn lại.')
+            except Exception as error:
+                self.notice.configure(text=f'Chưa cài được Android 14: {error}')
+                if not self.closing:
+                    messagebox.showwarning('VietDroid', f'Chưa cài được Android 14.\n\n{error}', parent=self.root)
+            else:
+                self.sdk = Path(installed_sdk)
+                for entry in self.machines:
+                    entry.set_sdk(self.sdk)
+                try:
+                    write_text(SDK_PATH, str(self.sdk))
+                except OSError:
+                    pass
+                probe = Android(self.sdk)
+                accel_code, accel_out = probe.run([probe.emulator, '-accel-check'], 10)
+                accel_ok = accel_code == 0 and '0' in [line.strip() for line in accel_out.splitlines()]
+                if accel_ok:
+                    status = ('Android 14 đã sẵn sàng', 'Bấm Khởi động để mở máy ảo Android.')
+                    self.notice.configure(text='Đã tự động tải và cài xong Android 14.')
+                elif IS_MACOS:
+                    status = ('Đã cài Android 14', 'Android Emulator báo máy Mac này chưa sẵn sàng tăng tốc ảo hóa.')
+                    self.notice.configure(text='Đã cài Android 14 nhưng kiểm tra Hypervisor.framework chưa đạt.')
+                else:
+                    status = ('Đã cài Android 14', 'Hãy bật Windows Hypervisor Platform trong Windows Features rồi khởi động lại Windows.')
+                    self.notice.configure(text='Đã cài Android 14 nhưng Windows chưa bật tăng tốc ảo hóa (WHPX).')
+                self.analytics.track('android_setup_complete', accel_ok=accel_ok)
+                if self.selected:
+                    self.selected.status = status
+            self.refresh()
+
+        self.root.after(150, poll_setup)
+
+    def stop(self):
+        if self.update_download_job is not None:
+            if self.update_download_cancel is not None:
+                self.update_download_cancel.set()
+            self.update_download_state = ('Đang hủy cập nhật', 'Đang dừng tải bản cập nhật…', self.progress_fraction)
+            self.refresh()
+            return
+        if self.sdk_install_job is not None:
+            if self.sdk_install_cancel is not None:
+                self.sdk_install_cancel.set()
+            self.sdk_install_state = ('Đang hủy tải Android 14', 'Đang dừng tải an toàn…', self.progress_fraction)
+            self.refresh()
+            return
+        machine = self.selected
+        self.submit(machine, machine.stop, ('Đang dừng Android', 'Đang đóng thiết bị và lưu trạng thái nếu khả dụng.'),
+                    ('Android đã dừng', 'Dữ liệu được giữ lại cho lần mở sau.'), reap=True)
+
+    def handle_update_click(self):
+        if self.available_update is not None:
+            self.prompt_install_update(self.available_update)
+        else:
+            self.check_updates(silent=False)
+
+    def check_updates(self, silent=True):
+        if self.closing or self.update_check_job is not None or self.update_download_job is not None:
+            return
+        future = self.work.submit(check_for_update, APP_VERSION)
+        self.update_check_job = future
+        if not silent:
+            self.notice.configure(text='Đang kiểm tra phiên bản mới từ vietdroid.com…')
+        self.refresh()
+
+        def poll_check():
+            if not future.done():
+                self.root.after(150, poll_check)
+                return
+            self.update_check_job = None
+            try:
+                release = future.result()
+            except Exception as error:
+                if not silent:
+                    self.notice.configure(text=f'Chưa kiểm tra được cập nhật: {error}')
+            else:
+                if release is not None:
+                    self.available_update = release
+                    self.notice.configure(text=f'Đã có VietDroid {release.version}. Bấm Cập nhật ở thanh bên trái để nâng cấp.')
+                    if not silent:
+                        self.prompt_install_update(release)
+                elif not silent:
+                    self.notice.configure(text=f'Bạn đang dùng phiên bản mới nhất (v{APP_VERSION}).')
+            self.refresh()
+
+        self.root.after(150, poll_check)
+
+    def prompt_install_update(self, release):
+        if self.closing or self.update_download_job is not None or self.sdk_install_job is not None:
+            return
+        if any(machine.busy for machine in self.machines):
+            messagebox.showinfo('Cập nhật VietDroid', 'Đợi thao tác hiện tại kết thúc rồi cập nhật lại.', parent=self.root)
+            return
+        details = f'\n\nThay đổi mới:\n{release.notes}' if release.notes else ''
+        prompt = (f'Đã có phiên bản VietDroid {release.version} (hiện tại: {APP_VERSION}).{details}\n\n'
+                  'VietDroid sẽ tự tải bộ cài, xác thực SHA-256 và nâng cấp tự động '
+                  '(giữ nguyên toàn bộ máy ảo hiện có). Bạn có muốn cập nhật ngay không?')
+        if not messagebox.askyesno('Cập nhật VietDroid', prompt, parent=self.root):
+            return
+        cancel = threading.Event()
+        self.update_download_cancel = cancel
+        self.update_download_state = (f'Đang tải VietDroid {release.version}', 'Đang kết nối máy chủ vietdroid.com…', 0.02)
+
+        def on_progress(title, detail, fraction):
+            self.update_download_state = (title, detail, fraction)
+
+        update_dir = Path(tempfile.gettempdir()) / 'VietDroid-Update'
+        future = self.work.submit(download_update, release, update_dir, cancel, on_progress)
+        self.update_download_job = future
+        self.analytics.track('app_update_start', target_version=release.version)
+        self.refresh()
+
+        def poll_download():
+            if not future.done():
+                self.refresh()
+                self.root.after(150, poll_download)
+                return
+            self.update_download_job = None
+            self.update_download_cancel = None
+            self.update_download_state = None
+            try:
+                installer_path = future.result()
+            except UpdateCancelled:
+                self.notice.configure(text='Đã hủy tải bản cập nhật.')
+                self.refresh()
+            except Exception as error:
+                self.notice.configure(text=f'Chưa tải được bản cập nhật: {error}')
+                if not self.closing:
+                    messagebox.showwarning('Cập nhật VietDroid', f'Chưa thể cập nhật.\n\n{error}', parent=self.root)
+                self.refresh()
+            else:
+                self.pending_update_installer = installer_path
+                if IS_MACOS:
+                    messagebox.showinfo(
+                        'Cập nhật VietDroid',
+                        f'Đã tải và xác thực chữ ký số cho VietDroid {release.version}.\n\n'
+                        'VietDroid sẽ đóng lại và mở tệp .dmg. Hãy kéo VietDroid vào thư mục Applications để hoàn tất nâng cấp.',
+                        parent=self.root,
+                    )
+                self.close(launch_update=True)
+
+        self.root.after(150, poll_download)
+
+    def open_store(self):
+        machine = self.selected
+        if machine.awaiting_ui:
+            machine.reveal_window()
+            return
+        self.submit(machine, machine.open_store, ('Đang mở CH Play', 'Đang chờ Android phản hồi.'),
+                    ('Đã mở CH Play', 'Đăng nhập Google trong cửa sổ Android để cài ứng dụng.'),
+                    reveal=True, show_error=False)
+
+    def install_apk(self):
+        machine = self.selected
+        apk = filedialog.askopenfilename(parent=self.root, title='Chọn APK', filetypes=[('Ứng dụng Android', '*.apk')])
+        if apk:
+            self.analytics.track('apk_install')
+            self.submit(machine, lambda: machine.install(apk), ('Đang cài APK', 'Đang chờ Android phản hồi.'),
+                        ('Đã cài đặt', Path(apk).name))
+
+    def pick_sdk(self):
+        folder = filedialog.askdirectory(parent=self.root, title='Chọn thư mục Android SDK', initialdir=self.sdk)
+        if folder:
+            self.sdk = Path(folder)
+            for machine in self.machines:
+                machine.set_sdk(self.sdk)
+            self.refresh()
+            if Android(self.sdk).installed:
+                try:
+                    write_text(SDK_PATH, folder)
+                except OSError as error:
+                    messagebox.showwarning('VietDroid', str(error), parent=self.root)
+
+    def open_text(self, file):
+        if file.is_file():
+            if IS_WINDOWS:
+                subprocess.Popen(['notepad.exe', str(file)])
+            elif IS_MACOS:
+                subprocess.Popen(['open', '-t', str(file)])
+            else:
+                subprocess.Popen(['xdg-open', str(file)])
+        else:
+            messagebox.showinfo('VietDroid', 'Chưa có tệp để mở.', parent=self.root)
+
+    @staticmethod
+    def find_uninstaller():
+        if not getattr(sys, 'frozen', False):
+            return None
+        exe_path = Path(sys.executable).resolve()
+        if IS_WINDOWS:
+            install_dir = exe_path.parent
+            candidates = sorted(install_dir.glob('unins*.exe'))
+            return candidates[0] if candidates else None
+        if IS_MACOS:
+            for parent in exe_path.parents:
+                if parent.suffix == '.app':
+                    return parent
+        return None
+
+    def uninstall_app(self):
+        if self.closing or self.uninstaller is None or not self.uninstaller.exists():
+            return
+        if self.sdk_install_job is not None or any(machine.busy for machine in self.machines):
+            messagebox.showinfo('VietDroid', 'Đợi thao tác đang thực hiện kết thúc rồi thử gỡ cài đặt lại.', parent=self.root)
+            return
+        running_any = any(machine.running for machine in self.machines)
+        if IS_MACOS:
+            prompt = ('Bạn có muốn dừng máy ảo đang chạy và chuyển ứng dụng VietDroid.app vào Thùng rác không?\n\n'
+                      'Dữ liệu máy ảo của bạn vẫn được giữ lại.' if running_any else
+                      'Bạn có muốn chuyển ứng dụng VietDroid.app vào Thùng rác không?\n\n'
+                      'Dữ liệu máy ảo của bạn vẫn được giữ lại.')
+        else:
+            prompt = ('Bạn có muốn dừng máy ảo đang chạy và mở trình gỡ cài đặt VietDroid không?\n\n'
+                      'Dữ liệu máy ảo của bạn sẽ vẫn được giữ lại.' if running_any else
+                      'Bạn có muốn mở trình gỡ cài đặt VietDroid không?\n\n'
+                      'Dữ liệu máy ảo của bạn sẽ vẫn được giữ lại.')
+        if not messagebox.askyesno('Gỡ cài đặt VietDroid', prompt, parent=self.root):
+            return
+        self.analytics.track('app_uninstall')
+        self.close(launch_uninstaller=True)
+
+    def close(self, launch_uninstaller=False, launch_update=False):
+        if self.closing:
+            return
+        if self.update_download_job is not None:
+            if not messagebox.askyesno('VietDroid', 'Đang tải bản cập nhật VietDroid. Bạn có muốn hủy tải và thoát không?',
+                                       parent=self.root):
+                return
+            if self.update_download_cancel is not None:
+                self.update_download_cancel.set()
+            self.closing = True
+            self.shutdown()
+            return
+        if self.sdk_install_job is not None:
+            if not messagebox.askyesno('VietDroid', 'Đang tải và cài Android 14. Bạn có muốn tạm dừng tải và thoát không?',
+                                       parent=self.root):
+                return
+            if self.sdk_install_cancel is not None:
+                self.sdk_install_cancel.set()
+            self.closing = True
+            self.shutdown()
+            return
+        if any(machine.busy for machine in self.machines):
+            messagebox.showinfo('VietDroid', 'Đợi thao tác đang thực hiện kết thúc rồi đóng lại.', parent=self.root)
+            return
+        self.closing = True
+        pending = {machine: self.work.submit(machine.stop) for machine in self.machines if machine.running}
+        if not pending:
+            self.shutdown(launch_uninstaller=launch_uninstaller, launch_update=launch_update)
+            return
+        for machine in pending:
+            machine.status = ('Đang dừng Android', 'Đang đóng thiết bị trước khi thoát.')
+        self.refresh()
+
+        def wait_for_stop():
+            if not all(result.done() for result in pending.values()):
+                self.root.after(150, wait_for_stop)
+                return
+            failed = []
+            for machine, result in pending.items():
+                try:
+                    result.result()
+                except Exception:
+                    failed.append(machine.name)
+                    machine.status = ('Android vẫn đang chạy', 'Hãy đóng trực tiếp cửa sổ Android.')
+                else:
+                    machine.reap()
+                    machine.status = ('Android đã dừng', 'Dữ liệu được giữ lại cho lần mở sau.')
+            if failed:
+                self.closing = False
+                self.refresh()
+                messagebox.showwarning('VietDroid', 'Hãy đóng cửa sổ Android của ' + ', '.join(failed) + '.', parent=self.root)
+            else:
+                self.shutdown(launch_uninstaller=launch_uninstaller, launch_update=launch_update)
+
+        self.root.after(150, wait_for_stop)
+
+    def shutdown(self, launch_uninstaller=False, launch_update=False):
+        if self.progress_job is not None:
+            self.root.after_cancel(self.progress_job)
+        self.work.shutdown(wait=False, cancel_futures=True)
+        uninstaller = self.uninstaller if launch_uninstaller else None
+        installer = self.pending_update_installer if launch_update else None
+        self.root.destroy()
+        if installer is not None and installer.is_file():
+            if IS_WINDOWS:
+                try:
+                    ctypes.windll.shell32.ShellExecuteW(
+                        None, 'open', str(installer),
+                        '/SILENT /CLOSEAPPLICATIONS /LAUNCHAFTERUPDATE',
+                        str(installer.parent), 1,
+                    )
+                except OSError:
+                    pass
+            elif IS_MACOS:
+                with contextlib.suppress(OSError):
+                    subprocess.Popen(['open', str(installer)])
+        elif uninstaller is not None and uninstaller.exists():
+            if IS_WINDOWS:
+                try:
+                    os.startfile(str(uninstaller))
+                except OSError:
+                    pass
+            elif IS_MACOS:
+                escaped = str(uninstaller).replace('\\', '\\\\').replace('"', '\\"')
+                with contextlib.suppress(OSError):
+                    subprocess.Popen(['osascript', '-e', f'tell application "Finder" to delete POSIX file "{escaped}"'])
+
+
+def _acquire_instance_lock(lock_file):
+    lock_file.seek(0)
+    if IS_WINDOWS:
+        msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _run_self_test():
+    info = {
+        'version': APP_VERSION,
+        'platform': sys.platform,
+        'machine': platform.machine(),
+        'abi': ANDROID_ABI,
+        'cpu_arch': CPU_ARCH,
+        'image': IMAGE,
+        'ram_mb': host_memory_mb(),
+        'recommended_profile': recommended_profile(),
+        'model_count': len(DEVICE_MODELS),
+        'data_dir': str(DATA),
+    }
+    print(json.dumps(info, ensure_ascii=False))
+    raise SystemExit(0)
+
+
+if __name__ == '__main__':
+    if '--self-test' in sys.argv[1:]:
+        _run_self_test()
+    if IS_WINDOWS:
+        # Set per-monitor DPI awareness before Tk creates any windows.
+        USER32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    requested = None
+    auto_setup = '--auto-setup' in sys.argv[1:]
+    if len(sys.argv) >= 3 and sys.argv[1] == '--machine' and re.fullmatch(r'[1-9][0-9]{0,8}', sys.argv[2]):
+        requested = int(sys.argv[2])
+    DATA.mkdir(parents=True, exist_ok=True)
+    with (DATA / 'window.lock').open('a+b') as lock:
+        try:
+            _acquire_instance_lock(lock)
+        except OSError:
+            if requested is not None:
+                queue_launch(requested)
+            if IS_WINDOWS:
+                window = USER32.FindWindowW(None, 'VietDroid')
+                if window:
+                    USER32.SetForegroundWindow(wintypes.HWND(window))
+            elif IS_MACOS:
+                with contextlib.suppress(OSError):
+                    subprocess.Popen(['osascript', '-e', 'tell application "VietDroid" to activate'])
+        else:
+            root = tk.Tk()
+            root.withdraw()
+            if IS_WINDOWS and getattr(sys, 'frozen', False):
+                # External Android SDK tools need the normal Windows DLL search path.
+                ctypes.windll.kernel32.SetDllDirectoryW(None)
+            app = Window(root)
+            app.show_centered()
+            app.analytics.track(
+                'app_open',
+                weak_host=is_weak_host(),
+                machine_count=len(app.machines),
+                sdk_installed=Android(app.sdk).installed,
+                installed_build=app.uninstaller is not None,
+            )
+            if auto_setup and not Android(app.sdk).installed:
+                root.after(300, lambda: app.start_sdk_setup(automatic=True))
+            elif requested is not None:
+                root.after_idle(lambda: app.open_requested(requested))
+            root.after(2200, lambda: app.check_updates(silent=True))
+            root.mainloop()

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://vietdroid.com/</loc>
+    <lastmod>2026-12-23</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://vietdroid.com/assets/og-vietdroid.png</image:loc>
+      <image:title>VietDroid — Giả lập Android 14 gọn nhẹ miễn phí trọn đời cho Windows</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://vietdroid.com/assets/screen-dashboard.png</image:loc>
+      <image:title>Giao diện quản lý máy ảo Android 14 trên VietDroid</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://vietdroid.com/assets/screen-models.png</image:loc>
+      <image:title>Chọn nhanh trong 100 mẫu điện thoại Android trên VietDroid</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://vietdroid.com/assets/screen-weakpc.png</image:loc>
+      <image:title>Chế độ Siêu nhẹ 2 GB RAM cho máy yếu trên VietDroid</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://vietdroid.com/assets/screen-autosetup.png</image:loc>
+      <image:title>Tự động tải và cài đặt Android 14 ngay trong VietDroid</image:title>
+    </image:image>
+  </url>
+</urlset>

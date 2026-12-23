@@ -1,0 +1,20 @@
+# Build artifacts & caches
+.*-build/
+.venv-macos/
+dist-macos/
+test-results/
+__pycache__/
+*.pyc
+*.pyo
+*.spec
+
+# Built binaries (do not bloat git repo)
+VietDroid.exe
+VietDroid-Setup.exe
+website/downloads/*.exe
+website/downloads/*.dmg
+
+# Secrets & server deployment scripts (never push to GitHub)
+*.pem
+*.key
+server-deploy/
