@@ -2,6 +2,7 @@ import json
 import os
 import platform
 import re
+import ssl
 import sys
 import threading
 import time
@@ -9,6 +10,14 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from uuid import uuid4
+
+
+def _ssl_context():
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return None
 
 
 GA_MEASUREMENT_ID = 'G-9WRP6ZZSDX'
@@ -96,7 +105,7 @@ class AppAnalytics:
             headers={'Content-Type': 'application/json', 'User-Agent': USER_AGENT},
             method='POST',
         )
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=_ssl_context()) as response:
             raw = response.read().decode('utf-8', errors='replace')
             return response.status, raw
 

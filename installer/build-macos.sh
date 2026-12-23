@@ -48,6 +48,7 @@ cd "${PROJECT_ROOT}"
   --onedir \
   --windowed \
   --target-arch "${HOST_ARCH}" \
+  --collect-data certifi \
   --name VietDroid \
   --icon "${ICNS_FILE}" \
   --osx-bundle-identifier com.vietdroid.app \
@@ -119,12 +120,27 @@ VERSIONED_DMG="${DIST_DIR}/VietDroid-macOS-${ARCH_LABEL}-${VERSION}.dmg"
 LATEST_DMG="${DIST_DIR}/VietDroid-macOS-${ARCH_LABEL}.dmg"
 rm -f "${VERSIONED_DMG}" "${LATEST_DMG}"
 
-hdiutil create \
-  -volname "VietDroid ${ARCH_LABEL}" \
-  -srcfolder "${DMG_STAGING}" \
-  -ov \
-  -format UDZO \
-  "${VERSIONED_DMG}"
+DMG_OK=0
+for attempt in 1 2 3 4 5; do
+  sync
+  rm -f "${VERSIONED_DMG}"
+  if hdiutil create \
+    -volname "VietDroid ${ARCH_LABEL}" \
+    -srcfolder "${DMG_STAGING}" \
+    -fs HFS+ \
+    -ov \
+    -format UDZO \
+    "${VERSIONED_DMG}"; then
+    DMG_OK=1
+    break
+  fi
+  echo "hdiutil busy (attempt ${attempt}/5), retrying in 5s..."
+  sleep 5
+done
+if [[ "${DMG_OK}" != "1" ]]; then
+  echo "hdiutil create failed after 5 attempts"
+  exit 1
+fi
 
 cp "${VERSIONED_DMG}" "${LATEST_DMG}"
 

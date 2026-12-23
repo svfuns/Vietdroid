@@ -35,6 +35,7 @@ cd "${PROJECT_ROOT}"
   --clean \
   --onedir \
   --windowed \
+  --collect-data certifi \
   --name VietDroid \
   --add-data "${PROJECT_ROOT}/VietDroid.ico:." \
   --add-data "${PROJECT_ROOT}/VietDroid-ui.png:." \

@@ -51,7 +51,7 @@ jobs:
           "${PY_BIN}" -c "import tkinter, sys, platform; print(sys.version, platform.machine(), 'Tk', tkinter.TkVersion)"
           "${PY_BIN}" -m venv .venv-macos
           echo "VENV_PY=${PWD}/.venv-macos/bin/python" >> "$GITHUB_ENV"
-          "${PWD}/.venv-macos/bin/python" -m pip install --upgrade pip pyinstaller
+          "${PWD}/.venv-macos/bin/python" -m pip install --upgrade pip pyinstaller certifi
 
       - name: Verify Android SDK manifest resolution for macOS
         run: |
@@ -91,7 +91,7 @@ jobs:
           python3 -c "import tkinter, sys, platform; print(sys.version, platform.machine(), 'Tk', tkinter.TkVersion)"
           python3 -m venv .venv-linux
           echo "VENV_PY=${PWD}/.venv-linux/bin/python" >> "$GITHUB_ENV"
-          "${PWD}/.venv-linux/bin/python" -m pip install --upgrade pip pyinstaller
+          "${PWD}/.venv-linux/bin/python" -m pip install --upgrade pip pyinstaller certifi
 
       - name: Verify Android SDK manifest resolution for Linux
         run: |

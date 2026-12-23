@@ -2,6 +2,7 @@ import hashlib
 import json
 import platform
 import re
+import ssl
 import sys
 import time
 import urllib.error
@@ -9,6 +10,14 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import NamedTuple
+
+
+def _ssl_context():
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return None
 
 
 UPDATE_URL = 'https://vietdroid.com/update.json'
@@ -192,7 +201,7 @@ def check_for_update(current_version, url=UPDATE_URL, timeout=10, public_key_hex
         url,
         headers={'User-Agent': USER_AGENT, 'Accept': 'application/json', 'Cache-Control': 'no-cache'},
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with urllib.request.urlopen(request, timeout=timeout, context=_ssl_context()) as response:
         payload = json.loads(response.read(256 * 1024).decode('utf-8'))
     if not isinstance(payload, dict):
         raise ValueError('Dữ liệu cập nhật không hợp lệ.')
@@ -255,7 +264,7 @@ def download_update(release, target_dir, cancel_event, progress_callback):
 
     progress_callback(f'Đang tải VietDroid {release.version}', 'Đang kết nối máy chủ vietdroid.com…', 0.02)
     request = urllib.request.Request(release.url, headers={'User-Agent': USER_AGENT})
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with urllib.request.urlopen(request, timeout=30, context=_ssl_context()) as response:
         total_header = response.headers.get('Content-Length')
         total_size = int(total_header) if total_header and total_header.isdigit() else 0
         downloaded = 0

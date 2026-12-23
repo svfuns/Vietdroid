@@ -2,6 +2,7 @@ import hashlib
 import os
 import platform
 import shutil
+import ssl
 import stat
 import subprocess
 import sys
@@ -13,6 +14,14 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from typing import NamedTuple
+
+
+def _ssl_context():
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return None
 
 
 IS_WINDOWS = sys.platform == 'win32'
@@ -125,7 +134,7 @@ def resolve_packages(specs, timeout=25, target_os=HOST_OS, target_arch=HOST_ARCH
     for spec in specs:
         if spec.manifest_url not in manifests:
             request = urllib.request.Request(spec.manifest_url, headers={'User-Agent': USER_AGENT})
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with urllib.request.urlopen(request, timeout=timeout, context=_ssl_context()) as response:
                 manifests[spec.manifest_url] = ET.fromstring(response.read())
 
     resolved = []
@@ -195,13 +204,13 @@ def _download_file(pkg, destination, cancel_event, on_progress):
                 headers['Range'] = f'bytes={existing}-'
             request = urllib.request.Request(pkg.url, headers=headers)
             try:
-                response = urllib.request.urlopen(request, timeout=30)
+                response = urllib.request.urlopen(request, timeout=30, context=_ssl_context())
             except urllib.error.HTTPError as error:
                 if error.code == 416 and existing > 0:
                     destination.unlink(missing_ok=True)
                     existing = 0
                     request = urllib.request.Request(pkg.url, headers={'User-Agent': USER_AGENT})
-                    response = urllib.request.urlopen(request, timeout=30)
+                    response = urllib.request.urlopen(request, timeout=30, context=_ssl_context())
                 else:
                     raise
             with response:
