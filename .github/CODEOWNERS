@@ -1,0 +1,10 @@
+# VietDroid — Global Code Owners
+# Every Pull Request requires maintainer review before merge.
+
+* @svfuns
+
+# Core security, release signing, CI/CD and website
+/updater.py @svfuns
+/installer/ @svfuns
+/.github/ @svfuns
+/website/ @svfuns

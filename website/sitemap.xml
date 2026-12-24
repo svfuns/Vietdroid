@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://vietdroid.com/</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
     <image:image>
       <image:loc>https://vietdroid.com/assets/og-vietdroid.png</image:loc>
-      <image:title>VietDroid — Giả lập Android 14 gọn nhẹ miễn phí trọn đời cho Windows</image:title>
+      <image:title>VietDroid — Giả lập Android 14 gọn nhẹ miễn phí trọn đời cho Windows, macOS và Linux</image:title>
     </image:image>
     <image:image>
       <image:loc>https://vietdroid.com/assets/screen-dashboard.png</image:loc>
@@ -26,5 +26,11 @@
       <image:loc>https://vietdroid.com/assets/screen-autosetup.png</image:loc>
       <image:title>Tự động tải và cài đặt Android 14 ngay trong VietDroid</image:title>
     </image:image>
+  </url>
+  <url>
+    <loc>https://vietdroid.com/download/</loc>
+    <lastmod>2026-12-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
   </url>
 </urlset>

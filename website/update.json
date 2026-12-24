@@ -1,37 +1,37 @@
 {
-    "version": "1.23.12.12.16.04",
-    "url": "https://vietdroid.com/downloads/VietDroid-Setup-1.23.12.12.16.04.exe",
+    "version": "1.23.12.12.16.05",
+    "url": "https://vietdroid.com/downloads/VietDroid-Setup-1.23.12.12.16.05.exe",
     "latest_url": "https://vietdroid.com/downloads/VietDroid-Setup.exe",
-    "sha256": "44ceb8dbbf725dc521da361a101c3fb55cc33bb5f9a3fee7ef25a43fe269dff2",
-    "size_bytes": 14965820,
-    "released": "2026-12-23",
-    "notes": "Mở khóa chạy nhiều máy ảo Android 14 song song cùng lúc, thêm chế độ Tối đa (tận dụng toàn bộ nhân CPU, RAM, độ phân giải gốc & GPU + Vulkan).",
+    "sha256": "e4a137fbb91e0877fc7860482f454461b877b1336b069917298c80d3b0a6c974",
+    "size_bytes": 14998475,
+    "released": "2026-12-24",
+    "notes": "Thêm chế độ Bật Root riêng từng máy (adb root / su), Proxy riêng từng máy (hỗ trợ HTTP & SOCKS5 + nút Test IP), cho phép kéo giãn kích thước cửa sổ ngang/dọc tự do và nhớ kích thước.",
     "mandatory": false,
     "platforms": {
         "macos_arm64": {
-            "version": "1.23.12.12.16.03",
-            "url": "https://vietdroid.com/downloads/VietDroid-macOS-AppleSilicon-1.23.12.12.16.03.dmg",
-            "sha256": "5a10465dfe3c5a6742f79735082bc3e940813ce05397eb4169080781d404efb8",
-            "size_bytes": 14446285,
+            "version": "1.23.12.12.16.05",
+            "url": "https://vietdroid.com/downloads/VietDroid-macOS-AppleSilicon-1.23.12.12.16.05.dmg",
+            "sha256": "c4bb2dd08158ad42a16bcd01064300841a89295f99720b7ff4130eb5bfdb8add",
+            "size_bytes": 14479706,
             "mandatory": false,
-            "signature": "4202df74f1191400b36e73174f03735a0e7a05226399d235817a3da06193ae6de2dab27a3f1f09e45af7229fc4ae76588f5cbb33fbf7c74c0f94e41938a67501"
+            "signature": "913d7db8a4d4f4c7a73bf0144b9baf0a877e321cdafa9f23a0d3d190b0823d6bc111ba3f668de6f70fc7950ed8bd710433dc4f45ec2796341751e0c5cc662400"
         },
         "macos_x64": {
-            "version": "1.23.12.12.16.04",
-            "url": "https://vietdroid.com/downloads/VietDroid-macOS-Intel-1.23.12.12.16.04.dmg",
-            "sha256": "b566e3ee27b49bd7fe510affef9befe6d1f5e05081bb3b0444e9429d8988306e",
-            "size_bytes": 15223064,
+            "version": "1.23.12.12.16.05",
+            "url": "https://vietdroid.com/downloads/VietDroid-macOS-Intel-1.23.12.12.16.05.dmg",
+            "sha256": "46b8dcf2fee1a59c3327baf2b03264fb35daf6ca67b3b2fddf14a4dfb5915947",
+            "size_bytes": 15249130,
             "mandatory": false,
-            "signature": "ec70b4f5ccbd3500bbcefa50686705acace9864d715e1d7b08e4629e966c47a3aabaa3e98c5ad1b37570b6ea549b89aeb9adebdd76f9c249be3c977cd1f06b07"
+            "signature": "ad04fdf4d9a4b4803b2e9a83f29523aa17ca7c69760418012a8c92b045488386ae9c0ac7701b8717791af8c0e4a46e47232655fb72d105dbf97196b572d2ca06"
         },
         "linux_x64": {
-            "version": "1.23.12.12.16.03",
-            "url": "https://vietdroid.com/downloads/VietDroid-Linux-x64-1.23.12.12.16.03.tar.gz",
-            "sha256": "e99cf854beabdb02f3928b466ec4cb2ef1fe46e20b79793368b8be1b4a52929f",
-            "size_bytes": 12551488,
+            "version": "1.23.12.12.16.05",
+            "url": "https://vietdroid.com/downloads/VietDroid-Linux-x64-1.23.12.12.16.05.tar.gz",
+            "sha256": "89c638a96986c01730800b5faf5abdc24b9a40ab01ebe67905fe5b06e67e64b9",
+            "size_bytes": 12571238,
             "mandatory": false,
-            "signature": "dc332856b6735c9086d8c46be39a260e599ef23b346ee58ba51b068ce82d08baaa1772b4030d705ba80f15cace0095cde83d4a24720be3c8af5581ad59b17d0e"
+            "signature": "85bae7bab3813710bdef41c15f15fff4d0284a968076aece7153fe55210059c0db0ae80ff7892ad4dc0124ce6171f87d208b5f1b149737a4d7f456a3049d1c08"
         }
     },
-    "signature": "420fb3dc74d006c626d92303ad233d4fa25f3b95d5a01ce4ff28a4e607b1ea7043435fcc92efc86dc22eadb40f1abd227c9e3fd1be164d0be94568d411d82906"
+    "signature": "b39414daa474947e60e1b7cc0448a856f8c0f22781c05a90aa2070e5e253fc8f53c129e8001dde50a85a97fd0664bae9bc66e6e62c6ed0283be1b16dcb38a001"
 }

@@ -570,7 +570,11 @@
         var key = el.getAttribute('data-count-platform');
         var val = Number(data[key]);
         if (!isFinite(val) || val < 0) return;
-        var text = '(' + formatNumber(val) + ' downloaded)';
+        var fmt = el.getAttribute('data-count-format') || 'parens';
+        var formatted = formatNumber(val);
+        var text = fmt === 'number'
+          ? formatted
+          : (fmt === 'label' ? formatted + ' downloaded' : '(' + formatted + ' downloaded)');
         if (el.textContent !== text) {
           var prev = lastCounts[key];
           el.textContent = text;
@@ -580,14 +584,14 @@
           }
         }
       });
-      ['windows', 'macos_intel', 'total'].forEach(function (k) {
+      ['windows', 'macos_intel', 'linux', 'total'].forEach(function (k) {
         if (isFinite(Number(data[k]))) lastCounts[k] = Number(data[k]);
       });
     }
 
     function pollStats() {
       if (document.hidden) return;
-      window.fetch('stats.json?_=' + Date.now(), { cache: 'no-store', credentials: 'omit' })
+      window.fetch('/stats.json?_=' + Date.now(), { cache: 'no-store', credentials: 'omit' })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) { if (data) renderStats(data); })
         .catch(function () {});
@@ -622,6 +626,82 @@
     startPolling();
   }
 
+  function setupDownloadTabs() {
+    var tabs = document.querySelectorAll('.dl-tab[data-os]');
+    var panels = document.querySelectorAll('.dl-panel[data-os-panel]');
+    if (!tabs.length || !panels.length) return;
+
+    function selectOs(osKey, updateHash) {
+      var found = false;
+      tabs.forEach(function (btn) {
+        var active = btn.getAttribute('data-os') === osKey;
+        if (active) found = true;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      if (!found) return;
+      panels.forEach(function (panel) {
+        var active = panel.getAttribute('data-os-panel') === osKey;
+        panel.hidden = !active;
+        panel.classList.toggle('is-active', active);
+      });
+      if (updateHash && window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', '#' + osKey);
+      }
+    }
+
+    tabs.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        selectOs(btn.getAttribute('data-os'), true);
+      });
+    });
+
+    var hash = (window.location.hash || '').replace(/^#/, '').toLowerCase();
+    if (hash === 'windows' || hash === 'macos' || hash === 'linux') {
+      selectOs(hash, false);
+    }
+
+    window.addEventListener('hashchange', function () {
+      var h = (window.location.hash || '').replace(/^#/, '').toLowerCase();
+      if (h === 'windows' || h === 'macos' || h === 'linux') {
+        selectOs(h, false);
+      }
+    });
+  }
+
+  function setupCopyButtons() {
+    var buttons = document.querySelectorAll('.copy-btn[data-copy]');
+    if (!buttons.length) return;
+    buttons.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var text = btn.getAttribute('data-copy') || '';
+        if (!text) return;
+        var orig = btn.getAttribute('data-label') || btn.textContent;
+        btn.setAttribute('data-label', orig);
+        function done() {
+          btn.textContent = 'Đã chép ✓';
+          btn.classList.add('is-copied');
+          window.setTimeout(function () {
+            btn.textContent = orig;
+            btn.classList.remove('is-copied');
+          }, 1600);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done).catch(function () {});
+        } else {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); done(); } catch (e) {}
+          document.body.removeChild(ta);
+        }
+      });
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     setupAuroras();
     setupUseCases();
@@ -630,5 +710,7 @@
     setupLightbox();
     setupDownloadTracking();
     setupLiveDownloadCounter();
+    setupDownloadTabs();
+    setupCopyButtons();
   });
 })();

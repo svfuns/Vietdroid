@@ -1,11 +1,13 @@
 # VietDroid
 
-> VietDroid là phần mềm giả lập và quản lý máy ảo Android 14 có sẵn CH Play gọn nhẹ cho Windows 10 và Windows 11 (64-bit), hoàn toàn miễn phí trọn đời (FREE FOREVER) và không chứa quảng cáo.
+> VietDroid là phần mềm giả lập và quản lý máy ảo Android 14 có sẵn CH Play gọn nhẹ cho Windows 10/11 (64-bit), macOS (Intel) và Linux (x64), hoàn toàn miễn phí trọn đời (FREE FOREVER) và không chứa quảng cáo.
 
 - Website chính thức: https://vietdroid.com/
-- Tải xuống Windows 64-bit: https://vietdroid.com/downloads/VietDroid-Setup-1.23.12.12.16.04.exe
-- Tải xuống macOS (Intel): https://vietdroid.com/downloads/VietDroid-macOS-Intel-1.23.12.12.16.04.dmg
-- Phiên bản mới nhất: 1.23.12.12.16.04
+- Tải xuống Windows 64-bit: https://vietdroid.com/downloads/VietDroid-Setup-1.23.12.12.16.05.exe
+- Tải xuống macOS (Intel): https://vietdroid.com/downloads/VietDroid-macOS-Intel-1.23.12.12.16.05.dmg
+- Tải xuống Linux x64 (.deb): https://vietdroid.com/downloads/VietDroid-Linux-x64-1.23.12.12.16.05.deb
+- Tải xuống Linux x64 (.tar.gz): https://vietdroid.com/downloads/VietDroid-Linux-x64-1.23.12.12.16.05.tar.gz
+- Phiên bản mới nhất: 1.23.12.12.16.05
 - Chi phí: Miễn phí trọn đời (0 VND, không gói Pro, không quảng cáo)
 - Bản quyền: © 2026 Vietdroid.com
 
@@ -23,8 +25,8 @@
 
 ## Yêu cầu hệ thống
 
-- Hệ điều hành: Windows 10 / 11 (64-bit) hoặc macOS (chip Intel).
-- Ảo hóa phần cứng: Windows Hypervisor Platform (Intel VT-x hoặc AMD-V).
+- Hệ điều hành: Windows 10 / 11 (64-bit), macOS (chip Intel) hoặc Linux (x86_64).
+- Ảo hóa phần cứng: Windows Hypervisor Platform (Intel VT-x / AMD-V), Hypervisor.framework (macOS) hoặc KVM (`/dev/kvm` trên Linux).
 - RAM: Từ 4 GB trở lên (khuyên dùng 8 GB trở lên; máy ≤ 8 GB tự kích hoạt chế độ Siêu nhẹ 2 GB).
 - Ổ đĩa trống: Tối thiểu 6 GB để tải và cài đặt Android 14 cùng dữ liệu máy ảo.
 

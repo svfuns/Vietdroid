@@ -2,13 +2,26 @@ name: End-to-End Linux KVM Boot Test (VietDroid)
 
 on:
   workflow_dispatch:
-  push:
+  pull_request:
     branches:
+      - dev
       - main
     paths:
       - '.github/workflows/test-linux-kvm.yml'
       - 'VietDroid.pyw'
       - 'android_setup.py'
+      - 'proxy_bridge.py'
+      - 'updater.py'
+  push:
+    branches:
+      - main
+      - production
+    paths:
+      - '.github/workflows/test-linux-kvm.yml'
+      - 'VietDroid.pyw'
+      - 'android_setup.py'
+      - 'proxy_bridge.py'
+      - 'updater.py'
 
 jobs:
   e2e-linux-kvm:

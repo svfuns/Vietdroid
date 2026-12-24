@@ -1,74 +1,97 @@
-# Hướng dẫn sử dụng VietDroid
+# VietDroid — Giả lập Android 14 gọn nhẹ (FREE FOREVER)
 
-VietDroid giúp bạn chạy hệ điều hành Android 14 có sẵn CH Play ngay trên máy tính Windows 64-bit — **miễn phí trọn đời (FREE FOREVER)**, không quảng cáo. Bạn có thể tạo nhiều máy ảo Android độc lập với ứng dụng, tài khoản và dữ liệu riêng.
+VietDroid là trình quản lý máy ảo **Android 14** có sẵn **CH Play** dành cho **Windows 10/11 (64-bit)**, **macOS (Intel)** và **Linux (x86_64)** — **miễn phí trọn đời (FREE FOREVER)**, không quảng cáo, mã nguồn mở theo giấy phép **GNU GPL v3.0**.
+
+- Trang chủ: https://vietdroid.com
+- Trung tâm tải xuống: https://vietdroid.com/download/
+- Giấy phép: **GNU General Public License v3.0** (`LICENSE`)
+
+---
+
+## Tính năng nổi bật (v1.23.12.12.16.05)
+
+- **100 mẫu điện thoại Android thật** (Google Pixel, Samsung Galaxy, Xiaomi, OPPO, vivo, OnePlus, realme, Sony, ASUS, HONOR...) với tài khoản, dữ liệu và thông số tách biệt từng máy.
+- **Chạy nhiều máy ảo song song** cùng lúc, kéo giãn & ghi nhớ kích thước cửa sổ tự do.
+- **4 chế độ hiệu năng linh hoạt:**
+  - **Siêu nhẹ:** 2 nhân CPU · 2 GB RAM · Mở nhanh (tự chọn mặc định cho máy cấu hình thấp ≤ 8 GB RAM).
+  - **Mượt:** 4 nhân CPU · 3 GB RAM · 45 Hz cho sử dụng hằng ngày.
+  - **Chơi game:** 6 nhân CPU · 4 GB RAM · 720p · 60 Hz · tăng tốc GPU.
+  - **Tối đa:** Khai thác tối đa nhân CPU, RAM (tối đa 75% máy), độ phân giải gốc & GPU + Vulkan.
+- **Bật Root riêng từng máy (`adb root / su`)** bằng ảnh Android 14 chính chủ từ Google.
+- **Proxy riêng từng máy:** Hỗ trợ **HTTP / HTTPS** và **SOCKS5** (có xác thực user/pass, cầu nối nội bộ riêng từng máy) kèm nút **Test IP** kiểm tra trực tiếp.
+- **Tự động tải Android 14 chính chủ** và **cập nhật tự động có xác thực chữ ký số Ed25519**.
 
 ---
 
 ## 1. Cài đặt lần đầu
 
-1. Tải bộ cài chính thức từ **https://vietdroid.com** và chạy tệp `VietDroid-Setup.exe`.
-2. Nếu Windows hiện bảng thông báo bảo vệ ở lần chạy đầu tiên, bấm **More info** → **Run anyway** để tiếp tục cài đặt.
-3. Chọn chế độ cài cho **riêng tôi** (không cần quyền quản trị) hoặc **mọi người dùng**, rồi bấm **Tiếp tục** đến khi hoàn tất.
-4. Khi cài xong, VietDroid tự mở và **tự động tải hệ điều hành Android 14 (~2 GB)** cho máy chưa có sẵn. Nếu mạng bị gián đoạn giữa chừng, chỉ cần bấm lại nút **Cài Android 14** để tải tiếp phần còn lại.
-5. Nếu máy bạn đã cài sẵn bộ Android từ trước ở thư mục khác, bạn có thể bấm **Chọn Android SDK** để dùng ngay mà không cần tải lại.
+### Windows 10 / 11 (64-bit)
+1. Tải bộ cài chính thức từ **https://vietdroid.com/download/** và chạy tệp `VietDroid-Setup-*.exe`.
+2. Nếu Windows hiện bảng bảo vệ SmartScreen ở lần chạy đầu, bấm **More info** → **Run anyway**.
+3. Sau khi cài xong, VietDroid tự mở và tải hệ điều hành Android 14 (~2 GB). Nếu mạng ngắt giữa chừng, bấm lại nút **Cài Android 14** để tải tiếp.
+
+### macOS (Chip Intel)
+1. Tải tệp `VietDroid-macOS-Intel-*.dmg`, mở ra và kéo **VietDroid** vào thư mục **Applications**.
+2. Lần đầu mở, nếu macOS cảnh báo chưa xác minh nhà phát triển, chạy 1 dòng trong Terminal:
+   ```bash
+   xattr -cr /Applications/VietDroid.app
+   ```
+
+### Linux (x86_64)
+- **Ubuntu / Debian / Linux Mint:**
+  ```bash
+  sudo apt install ./VietDroid-Linux-x64-*.deb
+  ```
+- **Fedora / Arch / distro khác:** Giải nén tệp `VietDroid-Linux-x64-*.tar.gz` rồi chạy `./install.sh`.
+- **Bật tăng tốc phần cứng KVM (chạy 1 lần rồi đăng nhập lại):**
+  ```bash
+  sudo usermod -aG kvm $USER
+  ```
 
 ---
 
-## 2. Tạo máy, chọn chế độ và cài ứng dụng
+## 2. Sử dụng nhanh
 
-1. Bấm **+ Tạo máy**, dùng ô **Tìm mẫu** để chọn trong **100 dòng điện thoại** (Samsung Galaxy, Google Pixel, Xiaomi, OPPO, vivo, OnePlus…), chọn thư mục lưu (mặc định ổ `D:\VietDroid-AVD` nếu có ổ D) rồi bấm **Tạo**.
-2. Chọn chế độ hiệu năng phù hợp với máy tính của bạn:
-
-| Chế độ | Phù hợp cho | Cấu hình cấp cho Android |
-| --- | --- | --- |
-| **Siêu nhẹ** | Laptop văn phòng, máy RAM ≤ 8 GB (tự chọn mặc định cho máy yếu) | 2 nhân · 2 GB RAM · Mở nhanh |
-| **Mượt** | Dùng hằng ngày, lướt web, ứng dụng & game nhẹ | 4 nhân · 3 GB RAM · 45 Hz |
-| **Chơi game** | Game 3D, hình ảnh sắc nét hơn (tự bật tăng tốc GPU của máy) | 6 nhân · 4 GB RAM · 720p · 60 Hz |
-
-3. Bấm **Khởi động** và đợi màn hình chính Android xuất hiện.
-4. Bấm **Mở CH Play**, đăng nhập tài khoản Google để tải ứng dụng, hoặc bấm **Cài APK** để cài tệp `.apk` có sẵn trên máy tính.
-5. Bấm **Dừng** trước khi chuyển sang mở máy ảo khác.
-
-### Tiện ích nhanh
+- **Tạo máy:** Bấm **+ Tạo máy** → tìm trong 100 mẫu điện thoại → chọn thư mục lưu → **Tạo**.
 - **Đổi tên máy:** Bấm biểu tượng cây bút bên cạnh tên máy hoặc nhấn phím **F2**.
-- **Ghim ra màn hình nền:** Chọn máy rồi bấm **Thêm vào Desktop** để tạo lối tắt mở thẳng máy đó.
-- **Xóa máy ảo:** Dừng máy cần xóa → bấm **Xóa máy** → nhập đúng mã xác nhận `xoamay_<tên máy>` → bấm **Xóa hẳn**.
-- **Cập nhật phiên bản mới:** VietDroid tự kiểm tra khi mở ứng dụng, hoặc bạn bấm **Kiểm tra cập nhật** ở thanh bên trái. Dữ liệu máy ảo luôn được giữ nguyên khi nâng cấp.
-- **Gỡ cài đặt:** Bấm nút **Gỡ cài đặt** ở thanh bên trái (hoặc gỡ trong *Cài đặt Windows → Ứng dụng*). Việc gỡ phần mềm **không làm mất dữ liệu máy ảo** bạn đã tạo.
+- **Ghim lối tắt Desktop:** Chọn máy → bấm **Thêm vào Desktop**.
+- **Bật Root / Proxy:** Tích chọn **Bật Root (adb root / su)** hoặc cấu hình **Proxy riêng** (HTTP/SOCKS5) cho từng máy rồi bấm **Test** trước khi khởi động.
+- **Cập nhật & Gỡ cài đặt:** Dữ liệu máy ảo được lưu riêng biệt nên luôn được giữ nguyên khi cập nhật hoặc gỡ ứng dụng.
 
 ---
 
 ## 3. Xử lý các lỗi thường gặp
 
-### Báo thiếu tăng tốc ảo hóa khi bấm Khởi động
-- Máy tính chưa bật tính năng ảo hóa trên Windows hoặc trong BIOS.
-- Trên Windows: mở Start Menu → gõ **Turn Windows features on or off** → tích chọn **Windows Hypervisor Platform** → bấm **OK** → **khởi động lại Windows**.
-- Nếu vẫn báo lỗi, khởi động vào BIOS của máy tính và bật **Intel VT-x** hoặc **AMD-V (SVM Mode)**.
+- **Thiếu tăng tốc ảo hóa:**
+  - *Windows:* Bật **Windows Hypervisor Platform** trong *Turn Windows features on or off* (và bật Intel VT-x / AMD-V trong BIOS) rồi khởi động lại.
+  - *Linux:* Chạy `sudo usermod -aG kvm $USER` và đăng nhập lại.
+- **CH Play tự thoát khi đăng nhập:** Dừng máy → đổi **Đồ họa** sang **Tương thích (OpenGL)** → Khởi động lại.
+- **Màn hình đen / đứng hình:** Thử chuyển **Đồ họa** sang **Kết xuất bằng CPU** (ứng dụng thường) hoặc **GPU của máy** (game 3D).
+- **Mở nhanh chế độ Siêu nhẹ bị lỗi:** Bấm **Dừng** → bấm **Khởi động từ đầu** (không mất dữ liệu).
+- **Không đủ dung lượng:** Cần tối thiểu **6 GB** trống để tải Android 14 và tạo máy ảo.
 
-### CH Play tự thoát ngay khi bấm Đăng nhập (Sign in)
-1. Bấm **Dừng** máy ảo.
-2. Ở mục **Đồ họa**, đổi sang **Tương thích (OpenGL)**.
-3. Bấm **Khởi động** lại máy ảo rồi mở lại **CH Play**.
+---
 
-### Màn hình Android bị đứng hình hoặc đen màn hình
-- Nếu bị đứng hình khi mở trình duyệt hoặc ứng dụng thường: dừng máy, đổi **Đồ họa** sang **Kết xuất bằng CPU** rồi khởi động lại.
-- Nếu vào game 3D bị màn hình đen hoặc báo không tương thích đồ họa: dừng máy, chọn chế độ **Chơi game** (hoặc đổi **Đồ họa** sang **GPU của máy**) rồi khởi động lại.
+## 4. Phát triển & Đóng góp mã nguồn (Open Source)
 
-### Android hiện thông báo chậm phản hồi lúc đang mở
-- Khi máy mới khởi động lần đầu hoặc máy cấu hình thấp, Android có thể hiện hộp thoại chờ phản hồi — bạn chỉ cần bấm **Wait** để tiếp tục.
+### Chạy trực tiếp từ mã nguồn
+```bash
+git clone https://github.com/svfuns/vietdroid.git
+cd vietdroid
+git checkout dev
+python VietDroid.pyw
+```
 
-### Mở nhanh ở chế độ Siêu nhẹ bị lỗi hoặc không vào được màn hình chính
-- Bấm **Dừng**, sau đó bấm **Khởi động từ đầu** (dữ liệu và ứng dụng trong máy ảo vẫn được giữ nguyên).
+### Quy trình nhánh & Pull Request
+- `production`: Bản phát hành chính thức đang chạy trên `https://vietdroid.com`.
+- `main`: Nhánh tích hợp & chạy CI/CD (build đa nền tảng + kiểm thử Linux KVM).
+- `dev`: Nhánh phát triển tiếp nhận đóng góp từ cộng đồng (**mọi Pull Request vui lòng gửi vào nhánh `dev`**).
 
-### Máy ảo tự đóng và báo "Đã đóng máy ảo gặp lỗi"
-- VietDroid đã tự dọn tiến trình bị treo để giải phóng RAM cho Windows. Bạn chỉ cần bấm **Khởi động** lại để dùng tiếp dữ liệu cũ. Nếu lỗi lặp lại nhiều lần, hãy thử đổi mục **Đồ họa** sang **Tương thích (OpenGL)** hoặc **Kết xuất bằng CPU**.
-
-### Không đủ dung lượng khi tải Android 14 hoặc tạo máy mới
-- Quá trình tải và cài đặt Android 14 cần khoảng **6 GB dung lượng trống**. Hãy giải phóng bớt ổ đĩa hoặc chọn thư mục lưu máy ảo sang ổ đĩa khác (ví dụ ổ `D:`) khi tạo máy.
+Xem chi tiết tại [CONTRIBUTING.md](CONTRIBUTING.md) và chính sách bảo mật tại [SECURITY.md](SECURITY.md).
 
 ---
 
 ## Bản quyền
 
-Bản quyền © 2026 Vietdroid.com. Mọi quyền được bảo lưu.
-Trang chủ: https://vietdroid.com
+Bản quyền © 2026 **Vietdroid.com**.  
+Dự án được phát hành theo giấy phép **GNU General Public License v3.0 (GPL-3.0)** — xem chi tiết trong tệp [LICENSE](LICENSE).
