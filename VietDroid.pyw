@@ -116,54 +116,6 @@ if IS_WINDOWS:
 
 
 def display_monitor(window=None):
-    if IS_LINUX:
-        desktop = Path.home() / 'Desktop'
-        apps_dir = Path.home() / '.local' / 'share' / 'applications'
-        target_dir = desktop if desktop.is_dir() else apps_dir
-        target_dir.mkdir(parents=True, exist_ok=True)
-        marker = f'# VIETDROID_MACHINE={index}'
-        target_path = target_dir / f'VietDroid - {name}.desktop'
-        owned = []
-        for folder in (desktop, apps_dir):
-            if not folder.is_dir():
-                continue
-            for candidate in folder.glob('VietDroid - *.desktop'):
-                try:
-                    if marker in candidate.read_text(encoding='utf-8', errors='ignore'):
-                        owned.append(candidate)
-                except OSError:
-                    continue
-        if not create and not owned:
-            return
-        current = next((item for item in owned if item.name == target_path.name), None)
-        if target_path.exists() and current is None:
-            raise RuntimeError('Đã có một lối tắt khác trùng tên.')
-        if current is None and owned:
-            prev_name = f'VietDroid - {previous_name}.desktop' if previous_name else None
-            current = next((item for item in owned if item.name == prev_name), owned[0])
-        if current is not None and current != target_path:
-            current.rename(current.with_name(target_path.name))
-            return
-        if current is None and create:
-            if getattr(sys, 'frozen', False):
-                exec_cmd = f'{shlex.quote(str(Path(sys.executable).resolve()))} --machine {index}'
-            else:
-                exec_cmd = f'{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve()))} --machine {index}'
-            icon_path = APP_DIR / 'VietDroid-icon.png'
-            icon_line = f'Icon={icon_path}\n' if icon_path.is_file() else ''
-            body = (
-                '[Desktop Entry]\n'
-                f'{marker}\n'
-                'Type=Application\n'
-                f'Name=VietDroid - {name}\n'
-                f'Exec={exec_cmd}\n'
-                f'{icon_line}'
-                'Terminal=false\n'
-                'Categories=Development;Utility;\n'
-            )
-            write_text(target_path, body)
-            os.chmod(target_path, 0o755)
-        return
     if not IS_WINDOWS:
         return None
     nearest_monitor = 2  # MONITOR_DEFAULTTONEAREST
@@ -175,54 +127,6 @@ def display_monitor(window=None):
 
 
 def monitor_dpi(monitor):
-    if IS_LINUX:
-        desktop = Path.home() / 'Desktop'
-        apps_dir = Path.home() / '.local' / 'share' / 'applications'
-        target_dir = desktop if desktop.is_dir() else apps_dir
-        target_dir.mkdir(parents=True, exist_ok=True)
-        marker = f'# VIETDROID_MACHINE={index}'
-        target_path = target_dir / f'VietDroid - {name}.desktop'
-        owned = []
-        for folder in (desktop, apps_dir):
-            if not folder.is_dir():
-                continue
-            for candidate in folder.glob('VietDroid - *.desktop'):
-                try:
-                    if marker in candidate.read_text(encoding='utf-8', errors='ignore'):
-                        owned.append(candidate)
-                except OSError:
-                    continue
-        if not create and not owned:
-            return
-        current = next((item for item in owned if item.name == target_path.name), None)
-        if target_path.exists() and current is None:
-            raise RuntimeError('Đã có một lối tắt khác trùng tên.')
-        if current is None and owned:
-            prev_name = f'VietDroid - {previous_name}.desktop' if previous_name else None
-            current = next((item for item in owned if item.name == prev_name), owned[0])
-        if current is not None and current != target_path:
-            current.rename(current.with_name(target_path.name))
-            return
-        if current is None and create:
-            if getattr(sys, 'frozen', False):
-                exec_cmd = f'{shlex.quote(str(Path(sys.executable).resolve()))} --machine {index}'
-            else:
-                exec_cmd = f'{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve()))} --machine {index}'
-            icon_path = APP_DIR / 'VietDroid-icon.png'
-            icon_line = f'Icon={icon_path}\n' if icon_path.is_file() else ''
-            body = (
-                '[Desktop Entry]\n'
-                f'{marker}\n'
-                'Type=Application\n'
-                f'Name=VietDroid - {name}\n'
-                f'Exec={exec_cmd}\n'
-                f'{icon_line}'
-                'Terminal=false\n'
-                'Categories=Development;Utility;\n'
-            )
-            write_text(target_path, body)
-            os.chmod(target_path, 0o755)
-        return
     if not IS_WINDOWS:
         return 96
     x, y = wintypes.UINT(), wintypes.UINT()

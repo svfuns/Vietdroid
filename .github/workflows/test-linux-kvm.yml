@@ -7,6 +7,8 @@ on:
       - main
     paths:
       - '.github/workflows/test-linux-kvm.yml'
+      - 'VietDroid.pyw'
+      - 'android_setup.py'
 
 jobs:
   e2e-linux-kvm:
