@@ -57,7 +57,7 @@ cd "${PROJECT_ROOT}"
   --add-data "${PROJECT_ROOT}/VietDroid-glow.png:." \
   --add-data "${ICON_PNG}:." \
   --add-data "${PROJECT_ROOT}/README.md:." \
-  --add-data "${PROJECT_ROOT}/LICENSE.txt:." \
+  --add-data "${PROJECT_ROOT}/LICENSE:." \
   --workpath "${BUILD_DIR}/work" \
   --specpath "${BUILD_DIR}" \
   --distpath "${BUILD_DIR}/dist" \

@@ -1,0 +1,17 @@
+﻿VietDroid - Trình quản lý máy ảo Android 14 (FREE FOREVER)
+Bản quyền © 2026 Vietdroid.com.
+Trang chủ: https://vietdroid.com
+
+TÓM TẮT GIẤY PHÉP SỬ DỤNG (GNU GPL v3.0)
+
+1. Miễn phí trọn đời & Mã nguồn mở
+   VietDroid được phát hành miễn phí trọn đời (FREE FOREVER) theo giấy phép GNU General Public License v3.0 (GPL-3.0). Bản đầy đủ giấy phép đi kèm trong tệp LICENSE.
+
+2. Quyền sử dụng & phân phối lại
+   Bạn được phép cài đặt, sử dụng, nghiên cứu và chỉnh sửa VietDroid. Mọi bản chỉnh sửa hoặc phân phối lại phải giữ nguyên thông báo bản quyền Vietdroid.com và công khai toàn bộ mã nguồn tương ứng theo đúng giấy phép GNU GPL v3.0.
+
+3. Thành phần của bên thứ ba
+   VietDroid vận hành cùng bộ công cụ Android SDK, Android Emulator và ảnh hệ thống Android chính chủ từ Google được cài đặt riêng bởi người dùng. Các thành phần đó tuân theo điều khoản cấp phép của chủ sở hữu tương ứng.
+
+4. Dữ liệu người dùng
+   Cấu hình và dữ liệu máy ảo Android của bạn được lưu cục bộ trên máy tính. Việc nâng cấp hoặc gỡ cài đặt VietDroid không tự động xóa dữ liệu máy ảo bạn đã tạo.

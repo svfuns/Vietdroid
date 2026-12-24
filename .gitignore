@@ -14,12 +14,11 @@ __pycache__/
 VietDroid.exe
 VietDroid-test.exe
 VietDroid-Setup.exe
-website/downloads/*.exe
-website/downloads/*.dmg
-website/downloads/*.tar.gz
-website/downloads/*.deb
 
-# Secrets & server deployment scripts (never push to GitHub)
+# Website & server deployment (managed separately from public app repo)
+website/
+server-deploy/
+
+# Secrets & signing keys (never push to GitHub)
 *.pem
 *.key
-server-deploy/

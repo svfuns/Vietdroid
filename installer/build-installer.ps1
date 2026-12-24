@@ -74,7 +74,7 @@ VSVersionInfo(
 [System.IO.File]::WriteAllText($VersionFile, $VersionContent, (New-Object System.Text.UTF8Encoding($false)))
 
 # Ensure UTF-8 BOM for Inno Setup files so Vietnamese renders cleanly.
-foreach ($BomFile in @((Join-Path $ProjectRoot 'LICENSE.txt'), (Join-Path $PSScriptRoot 'Vietnamese.isl'), $IssFile)) {
+foreach ($BomFile in @((Join-Path $PSScriptRoot 'LICENSE_VI.txt'), (Join-Path $PSScriptRoot 'Vietnamese.isl'), $IssFile)) {
     $Bytes = [System.IO.File]::ReadAllBytes($BomFile)
     if ($Bytes.Length -lt 3 -or $Bytes[0] -ne 0xEF -or $Bytes[1] -ne 0xBB -or $Bytes[2] -ne 0xBF) {
         $WithBom = New-Object byte[] ($Bytes.Length + 3)
