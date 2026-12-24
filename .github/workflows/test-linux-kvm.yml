@@ -1,0 +1,191 @@
+name: End-to-End Linux KVM Boot Test (VietDroid)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/test-linux-kvm.yml'
+
+jobs:
+  e2e-linux-kvm:
+    name: E2E Test VietDroid Linux (.deb + Auto-SDK + Android 14 KVM Boot)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Enable KVM and install desktop/GUI runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk python3-venv binutils xvfb libpulse0 libgl1 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm
+            ls -la /dev/kvm
+          else
+            echo "ERROR: /dev/kvm not available on this runner!"
+            exit 1
+          fi
+          python3 -m venv .venv-linux
+          echo "VENV_PY=${PWD}/.venv-linux/bin/python" >> "$GITHUB_ENV"
+          "${PWD}/.venv-linux/bin/python" -m pip install --upgrade pip pyinstaller certifi
+
+      - name: Build Linux .tar.gz and .deb
+        env:
+          PYTHON_BIN: ${{ env.VENV_PY }}
+        run: |
+          sed -i 's/\r$//' installer/build-linux.sh
+          chmod +x installer/build-linux.sh
+          ./installer/build-linux.sh
+
+      - name: Install built .deb and verify GUI startup under Xvfb
+        run: |
+          DEB_FILE="$(ls dist-linux/VietDroid-Linux-x64-*.deb | head -n 1)"
+          echo "Installing ${DEB_FILE}..."
+          sudo dpkg -i "${DEB_FILE}"
+          which vietdroid
+          vietdroid --self-test
+          # Launch real Tk GUI under Xvfb for 4 seconds to prove zero missing libs / zero crash
+          timeout 4 xvfb-run -a vietdroid || [ $? -eq 124 ]
+          echo "GUI_XVFB_SMOKE_TEST_OK"
+
+      - name: E2E Test Auto-Download Android 14 SDK + Real KVM Boot + Model/IMEI/PlayStore Check
+        env:
+          PYTHON_BIN: ${{ env.VENV_PY }}
+        run: |
+          "${VENV_PY}" - <<'PY'
+          import importlib.util
+          import pathlib
+          import threading
+          import time
+          from uuid import uuid4
+
+          import android_setup
+          import updater
+
+          # 1. Verify live Ed25519 signed update check on Linux
+          rel = updater.check_for_update('1.23.12.12.16.01', platform_key='linux_x64')
+          print('LINUX_ED25519_UPDATE_CHECK:', rel)
+
+          # 2. Run VietDroid's own install_android_sdk() on Linux
+          sdk_dir = pathlib.Path.home() / 'Android' / 'Sdk'
+          cancel = threading.Event()
+          last_print = [0.0]
+
+          def on_progress(title, detail, frac):
+              now = time.monotonic()
+              if now - last_print[0] >= 5.0 or frac >= 1.0:
+                  print(f'[SDK {int(frac * 100):3d}%] {title} | {detail}', flush=True)
+                  last_print[0] = now
+
+          installed_sdk = android_setup.install_android_sdk(sdk_dir, cancel, on_progress)
+          print('SDK_INSTALLED_AT:', installed_sdk, flush=True)
+
+          # 3. Load VietDroid.pyw and boot a real Android 14 AVD on Linux KVM!
+          spec = importlib.util.spec_from_file_location('vietdroid_app', 'VietDroid.pyw')
+          vd = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(vd)
+
+          vd.DATA.mkdir(parents=True, exist_ok=True)
+          vd.AVDS.mkdir(parents=True, exist_ok=True)
+          radio = vd.RadioProfile.create(1, [])
+          serial = 'VD' + uuid4().hex[:16].upper()
+          build_key = uuid4().hex[:16]
+          machine = vd.Android(installed_sdk, 1, {
+              'name': 'LinuxTest1',
+              'model': 'galaxy_s25_ultra',
+              'report_model': True,
+              'profile': 'Mượt',
+              'graphics': 'Kết xuất bằng CPU',
+              'audio': False,
+              'guest_serial': serial,
+              'build_key': build_key,
+              'radio': radio._asdict(),
+          })
+          assert machine.installed, 'Android SDK files missing after install_android_sdk!'
+
+          # Verify accel-check passes on KVM
+          code, accel_out = machine.run([machine.emulator, '-accel-check'], 15)
+          print('ACCEL_CHECK:', code, accel_out, flush=True)
+          assert code == 0 and '0' in [line.strip() for line in accel_out.splitlines()], f'KVM accel-check failed: {accel_out}'
+
+          # Inject -no-window BEFORE -qemu only for headless CI runner (normal desktop opens GUI window)
+          orig_launch = machine.launch_engine
+          def headless_launch(arguments, log):
+              return orig_launch([arguments[0], '-no-window', *arguments[1:]], log)
+          machine.launch_engine = headless_launch
+
+          profile = vd.PROFILES['Mượt']
+          t_boot_start = time.monotonic()
+          machine.start(profile, 'software', False, cold_boot=True)
+          print('EMULATOR_STARTED_PID:', machine.process.pid, 'SERIAL:', machine.serial, flush=True)
+
+          deadline = time.monotonic() + 300
+          booted = False
+          while time.monotonic() < deadline:
+              assert machine.running, f'Emulator exited early! Log:\n{machine.log.read_text(errors="replace")[-3000:]}'
+              c1, boot_done = machine.command('shell', 'getprop', 'sys.boot_completed', timeout=10)
+              c2, user_state = machine.command('shell', 'am', 'get-started-user-state', '0', timeout=10)
+              if c1 == 0 and boot_done.strip() == '1' and c2 == 0 and user_state.strip() == 'RUNNING_UNLOCKED':
+                  booted = True
+                  break
+              print(f'[BOOT WAIT {int(time.monotonic() - t_boot_start)}s] boot_completed={boot_done!r} user_state={user_state!r}', flush=True)
+              time.sleep(5)
+
+          boot_elapsed = time.monotonic() - t_boot_start
+          if not booted:
+              print('EMULATOR_LOG_TAIL:\n' + machine.log.read_text(errors='replace')[-4000:])
+              machine.stop()
+              raise AssertionError('Android 14 did not finish booting within 300s on Linux KVM!')
+          print(f'COLD_BOOT_TIME_SECONDS: {boot_elapsed:.1f}s', flush=True)
+
+          # 4. Verify model, manufacturer, fingerprint, serial, Google Play Store, and smoothness (open_store + no ANR)!
+          _, model = machine.command('shell', 'getprop', 'ro.product.model', timeout=10)
+          _, mfr = machine.command('shell', 'getprop', 'ro.product.manufacturer', timeout=10)
+          _, fp = machine.command('shell', 'getprop', 'ro.build.fingerprint', timeout=10)
+          _, gserial = machine.command('shell', 'getprop', 'ro.serialno', timeout=10)
+          _, play_pkg = machine.command('shell', 'pm', 'list', 'packages', 'com.android.vending', timeout=15)
+
+          t_play = time.monotonic()
+          machine.open_store()
+          play_elapsed = time.monotonic() - t_play
+          focus = machine.focused_window()
+          _, meminfo = machine.command('shell', 'cat /proc/meminfo | head -n 3', timeout=10)
+
+          print('VERIFIED_MODEL:', model)
+          print('VERIFIED_MANUFACTURER:', mfr)
+          print('VERIFIED_FINGERPRINT:', fp)
+          print('VERIFIED_SERIAL:', gserial)
+          print('VERIFIED_PLAYSTORE:', play_pkg)
+          print(f'OPEN_PLAYSTORE_SECONDS: {play_elapsed:.2f}s')
+          print('FOCUSED_WINDOW:', focus)
+          print('GUEST_MEMINFO:\n' + meminfo)
+
+          assert model.strip() == 'SM-S938B', f'Expected SM-S938B, got {model}'
+          assert mfr.strip().lower() == 'samsung', f'Expected samsung, got {mfr}'
+          assert fp.strip().startswith('vietdroid/'), f'Unexpected fingerprint: {fp}'
+          assert gserial.strip() == serial, f'Expected {serial}, got {gserial}'
+          assert 'package:com.android.vending' in play_pkg, f'Google Play Store missing: {play_pkg}'
+          assert 'Application Not Responding' not in focus, f'ANR detected: {focus}'
+
+          # 5. Clean shutdown
+          machine.stop()
+          machine.reap()
+          print('LINUX_E2E_KVM_BOOT_AND_VERIFY_100_PERCENT_PASSED!', flush=True)
+          PY
+
+      - name: Upload tested Linux v.04 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: VietDroid-Linux-x64-Tested
+          path: |
+            dist-linux/VietDroid-Linux-x64-*.tar.gz
+            dist-linux/VietDroid-Linux-x64.tar.gz
+            dist-linux/VietDroid-Linux-x64-*.deb
+            dist-linux/VietDroid-Linux-x64.deb
+            dist-linux/release-linux_x64.json
+          if-no-files-found: error
+          retention-days: 30

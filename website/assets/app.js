@@ -553,6 +553,75 @@
     });
   }
 
+  function setupLiveDownloadCounter() {
+    var nodes = document.querySelectorAll('[data-count-platform]');
+    if (!nodes.length || typeof window.fetch !== 'function') return;
+
+    var lastCounts = {};
+    var timerId = 0;
+
+    function formatNumber(n) {
+      return String(Math.max(0, Math.floor(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    }
+
+    function renderStats(data) {
+      if (!data || typeof data !== 'object') return;
+      nodes.forEach(function (el) {
+        var key = el.getAttribute('data-count-platform');
+        var val = Number(data[key]);
+        if (!isFinite(val) || val < 0) return;
+        var text = '(' + formatNumber(val) + ' downloaded)';
+        if (el.textContent !== text) {
+          var prev = lastCounts[key];
+          el.textContent = text;
+          if (prev !== undefined && val > prev) {
+            el.classList.add('is-bumped');
+            window.setTimeout(function () { el.classList.remove('is-bumped'); }, 350);
+          }
+        }
+      });
+      ['windows', 'macos_intel', 'total'].forEach(function (k) {
+        if (isFinite(Number(data[k]))) lastCounts[k] = Number(data[k]);
+      });
+    }
+
+    function pollStats() {
+      if (document.hidden) return;
+      window.fetch('stats.json?_=' + Date.now(), { cache: 'no-store', credentials: 'omit' })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (data) { if (data) renderStats(data); })
+        .catch(function () {});
+    }
+
+    function startPolling() {
+      if (!timerId && !document.hidden) {
+        pollStats();
+        timerId = window.setInterval(pollStats, 5000);
+      }
+    }
+
+    function stopPolling() {
+      if (timerId) {
+        window.clearInterval(timerId);
+        timerId = 0;
+      }
+    }
+
+    document.querySelectorAll('[data-download-platform]').forEach(function (link) {
+      link.addEventListener('click', function () {
+        window.setTimeout(pollStats, 2500);
+        window.setTimeout(pollStats, 6000);
+      });
+    });
+
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) stopPolling();
+      else startPolling();
+    });
+
+    startPolling();
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     setupAuroras();
     setupUseCases();
@@ -560,5 +629,6 @@
     setupMobileMenu();
     setupLightbox();
     setupDownloadTracking();
+    setupLiveDownloadCounter();
   });
 })();

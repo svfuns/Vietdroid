@@ -292,6 +292,34 @@ img {
   background: rgba(255, 255, 255, 0.06);
 }
 
+.dl-count {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.78;
+  letter-spacing: 0.01em;
+  margin-left: 2px;
+  white-space: nowrap;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.dl-count:empty {
+  display: none;
+}
+
+.btn-primary .dl-count {
+  color: #0B5563;
+  opacity: 0.92;
+}
+
+.btn-outline .dl-count {
+  color: var(--cyan);
+  opacity: 0.95;
+}
+
+.dl-count.is-bumped {
+  transform: scale(1.08);
+}
+
 /* HERO */
 .hero {
   position: relative;
