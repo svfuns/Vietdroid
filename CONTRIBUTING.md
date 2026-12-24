@@ -14,7 +14,6 @@ Kho mã nguồn VietDroid sử dụng mô hình **3 nhánh chuẩn** để đả
 | `main` | **Nhánh tích hợp & kiểm thử tự động (CI/CD)** — chạy build macOS/Linux và kiểm thử KVM thực tế. | Chỉ Maintainer (`@svfuns`) merge từ `dev`. |
 | `dev` | **Nhánh phát triển cộng đồng** — nơi tiếp nhận toàn bộ Pull Request (PR) sửa lỗi & tính năng mới. | Cộng đồng tạo PR vào `dev`, Maintainer review và merge. |
 
-> **Lưu ý quan trọng:** Vui lòng **luôn mở Pull Request vào nhánh `dev`**, không mở trực tiếp vào `main` hoặc `production`.
 
 ---
 
