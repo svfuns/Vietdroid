@@ -25,6 +25,7 @@ from uuid import uuid4
 from analytics import AppAnalytics
 from android_setup import ANDROID_ABI, EXE_SUFFIX, IS_LINUX, IS_MACOS, IS_WINDOWS, SetupCancelled, install_android_sdk
 from boot_model import profile_ramdisk
+from proxy_bridge import LocalSocksBridge, PROXY_MODES, PROXY_MODE_LABELS, parse_proxy, test_proxy
 from radio import RadioProfile, system_with_imei
 from updater import UpdateCancelled, check_for_update, download_update
 
@@ -36,7 +37,7 @@ else:
 
 
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APP_VERSION = '1.23.12.12.16.04'
+APP_VERSION = '1.23.12.12.16.05'
 APP_COPYRIGHT = '© 2026 Vietdroid.com'
 CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
 if IS_WINDOWS:
@@ -53,6 +54,7 @@ MACHINES = DATA / 'machines.json'
 LAUNCH_REQUEST = DATA / 'launch-request.txt'
 AVDS = DATA / 'avd'
 IMAGE = f'system-images/android-34/google_apis_playstore/{ANDROID_ABI}/'
+ROOT_IMAGE = f'system-images/android-34/google_apis/{ANDROID_ABI}/'
 PORT_LOCK = threading.Lock()
 RESERVED_PORTS = set()
 NO_WINDOW_FLAGS = subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0
@@ -430,6 +432,12 @@ class Android:
         if self.graphics not in GRAPHICS:
             self.graphics = 'Tự động'
         self.audio = settings.get('audio', PROFILES[self.profile].audio) is True
+        self.root_mode = settings.get('root_mode') is True
+        saved_proxy_mode = str(settings.get('proxy_mode', 'none')).strip().lower()
+        self.proxy_mode = saved_proxy_mode if saved_proxy_mode in PROXY_MODE_LABELS else 'none'
+        self.proxy_address = str(settings.get('proxy_address', '')).strip()
+        self.proxy_bridge = None
+        self.root_elevated = False
         self.process = None
         self.engine_alias = None
         self.direct_qemu = False
@@ -471,6 +479,12 @@ class Android:
             settings['radio'] = self.radio._asdict()
         if self.avd_home != AVDS:
             settings['avd_home'] = str(self.avd_home)
+        if self.root_mode:
+            settings['root_mode'] = True
+        if self.proxy_mode != 'none':
+            settings['proxy_mode'] = self.proxy_mode
+        if self.proxy_address:
+            settings['proxy_address'] = self.proxy_address
         return settings
 
     @contextlib.contextmanager
@@ -530,8 +544,12 @@ class Android:
         return self.automatic_graphics if self.graphics == 'Tự động' else GRAPHICS[self.graphics]
 
     @property
+    def image_dir(self):
+        return ROOT_IMAGE if self.root_mode else IMAGE
+
+    @property
     def installed(self):
-        return all(path.is_file() for path in (self.emulator, self.adb, self.sdk / IMAGE / 'system.img'))
+        return all(path.is_file() for path in (self.emulator, self.adb, self.sdk / self.image_dir / 'system.img'))
 
     @property
     def running(self):
@@ -551,7 +569,8 @@ class Android:
 
     def start(self, profile, graphics, audio, cold_boot=False):
         if not self.installed:
-            raise RuntimeError(f'Cần Android Emulator, Platform-Tools và Android 14 Google Play ({ANDROID_ABI}).')
+            label = 'Android 14 Root (google_apis)' if self.root_mode else 'Android 14 Google Play'
+            raise RuntimeError(f'Cần Android Emulator, Platform-Tools và {label} ({ANDROID_ABI}).')
         if self.running:
             raise RuntimeError('Android đang chạy.')
         code, output = self.run([self.emulator, '-accel-check'], 10)
@@ -562,86 +581,110 @@ class Android:
                 raise RuntimeError('Máy Linux cần bật KVM (/dev/kvm). Chạy: sudo usermod -aG kvm $USER rồi đăng nhập lại.')
             raise RuntimeError('Máy cần hỗ trợ tăng tốc ảo hóa. Xem Hướng dẫn để bật Windows Hypervisor Platform.')
 
-        model = DEVICE_MODELS[self.model_id]
-        boot_properties = {}
-        if self.report_model:
-            boot_properties['ro.product.model'] = model.android_model
-            if model.code:
-                boot_properties['ro.product.brand'] = model.manufacturer
-                boot_properties['ro.product.manufacturer'] = model.manufacturer
-        self.active_fingerprint = None
-        if self.build_key:
-            base = dict(line.split('=', 1) for line in (self.sdk / IMAGE / 'build.prop').read_text(encoding='utf-8').splitlines()
-                        if '=' in line and not line.startswith('#'))
-            default_product = 'android_arm64' if ANDROID_ABI == 'arm64-v8a' else 'android_x86_64'
-            product = self.fingerprint_product or (self.model_id if self.report_model else default_product)
-            device_tag = 'emu64a' if ANDROID_ABI == 'arm64-v8a' else 'emu64xa'
-            release = base.get('ro.build.version.release')
-            build_id = base.get('ro.build.id')
-            if not release or not build_id:
-                raise RuntimeError('Ảnh Android thiếu thông tin bản build để tạo fingerprint.')
-            self.active_fingerprint = f'vietdroid/{product}/{device_tag}:{release}/{build_id}/{self.build_key}:user/dev-keys'
-            boot_properties['ro.build.fingerprint'] = self.active_fingerprint
-        boot_image = None
-        if boot_properties:
-            boot_image = profile_ramdisk(self.sdk / IMAGE / 'ramdisk.img', DATA / 'model-ramdisks', boot_properties)
-        hardware_changed = self.configure(profile, graphics)
-        sim_path = None
-        radio_disk = None
-        if self.radio:
-            sim_path = self.device_dir / 'vietdroid-sim.xml'
-            template = self.sdk / IMAGE / 'data/misc/modem_simulator/iccprofile_for_sim0.xml'
-            if template.is_file():
-                self.radio.write_sim(template, sim_path)
+        proxy_url = None
+        bridge = None
+        if self.proxy_mode != 'none':
+            spec = parse_proxy(self.proxy_address, default_scheme=self.proxy_mode)
+            if spec is None:
+                raise RuntimeError('Bạn đã bật Proxy nhưng chưa nhập địa chỉ (ví dụ: ip:port hoặc ip:port:user:pass).')
+            if spec.scheme == 'socks5':
+                bridge = LocalSocksBridge(spec)
+                proxy_url = bridge.start()
             else:
-                sim_path = None
-            if self.radio.imei:
-                cache_dir = DATA / 'radio-images' / self.device
-                try:
-                    radio_disk = system_with_imei(self.sdk / IMAGE / 'system.img', cache_dir, self.radio.imei)
-                except ValueError:
-                    if ANDROID_ABI == 'arm64-v8a':
-                        # Apple Silicon ARM64 system.img uses a distinct radio HAL layout; keep booting with SIM + model profile.
-                        radio_disk = None
-                    else:
-                        raise
-            cold_boot = cold_boot or not self.radio_marker.is_file()
-        port = claim_port(self.radio.console_port if self.radio else None)
-        port_args = ('-port', str(port)) if port <= 5584 else ('-ports', f'{port},{port + 1}')
-        mem_mb = self.allocated_memory(profile)
-        arguments = [
-            self.emulator, '@' + self.device, *port_args, '-accel', 'on', '-gpu',
-            'host' if graphics == 'opengl' else graphics,
-            '-cores', str(self.allocated_cores(profile)), '-memory', str(mem_mb),
-            '-netspeed', model.cellular_speed,
-            '-no-metrics', '-feature', '-WiFiPacketStream',
-        ]
-        if IS_MACOS:
-            arguments.extend(('-crash-report-mode', 'disabled'))
-        if boot_image is not None:
-            arguments.extend(('-ramdisk', boot_image))
-        if sim_path is not None:
-            arguments.extend(('-icc-profile', sim_path))
-        if graphics in ('auto', 'opengl', 'software'):
-            arguments.extend(('-feature', '-Vulkan'))
-        if not profile.quick_boot or graphics == 'software':
-            arguments.append('-no-snapshot')
-        elif cold_boot or hardware_changed:
-            arguments.append('-no-snapshot-load')
-        if mem_mb < 2560:
-            arguments.append('-lowram')
-        if not audio:
-            arguments.append('-no-audio')
-        if radio_disk is not None:
-            arguments.extend(('-qemu', '-set', f'drive.system.file={radio_disk.as_posix()}',
-                              '-set', 'drive.system.format=qcow2'))
+                proxy_url = spec.emulator_url()
+
         try:
-            self.log.parent.mkdir(parents=True, exist_ok=True)
-            with self.log.open('wb') as log:
-                self.process = self.launch_engine(arguments, log)
-        except OSError:
-            release_port(port)
+            image_root = self.sdk / self.image_dir
+            model = DEVICE_MODELS[self.model_id]
+            boot_properties = {}
+            if self.report_model:
+                boot_properties['ro.product.model'] = model.android_model
+                if model.code:
+                    boot_properties['ro.product.brand'] = model.manufacturer
+                    boot_properties['ro.product.manufacturer'] = model.manufacturer
+            self.active_fingerprint = None
+            if self.build_key:
+                base = dict(line.split('=', 1) for line in (image_root / 'build.prop').read_text(encoding='utf-8').splitlines()
+                            if '=' in line and not line.startswith('#'))
+                default_product = 'android_arm64' if ANDROID_ABI == 'arm64-v8a' else 'android_x86_64'
+                product = self.fingerprint_product or (self.model_id if self.report_model else default_product)
+                device_tag = 'emu64a' if ANDROID_ABI == 'arm64-v8a' else 'emu64xa'
+                release = base.get('ro.build.version.release')
+                build_id = base.get('ro.build.id')
+                if not release or not build_id:
+                    raise RuntimeError('Ảnh Android thiếu thông tin bản build để tạo fingerprint.')
+                self.active_fingerprint = f'vietdroid/{product}/{device_tag}:{release}/{build_id}/{self.build_key}:user/dev-keys'
+                boot_properties['ro.build.fingerprint'] = self.active_fingerprint
+            boot_image = None
+            if boot_properties:
+                boot_image = profile_ramdisk(image_root / 'ramdisk.img', DATA / 'model-ramdisks', boot_properties)
+            hardware_changed = self.configure(profile, graphics)
+            sim_path = None
+            radio_disk = None
+            if self.radio:
+                sim_path = self.device_dir / 'vietdroid-sim.xml'
+                template = image_root / 'data/misc/modem_simulator/iccprofile_for_sim0.xml'
+                if template.is_file():
+                    self.radio.write_sim(template, sim_path)
+                else:
+                    sim_path = None
+                if self.radio.imei:
+                    cache_dir = DATA / 'radio-images' / self.device
+                    try:
+                        radio_disk = system_with_imei(image_root / 'system.img', cache_dir, self.radio.imei)
+                    except ValueError:
+                        if ANDROID_ABI == 'arm64-v8a' or self.root_mode:
+                            # ARM64 and google_apis root images use a distinct radio HAL layout.
+                            radio_disk = None
+                        else:
+                            raise
+                cold_boot = cold_boot or not self.radio_marker.is_file()
+            port = claim_port(self.radio.console_port if self.radio else None)
+            port_args = ('-port', str(port)) if port <= 5584 else ('-ports', f'{port},{port + 1}')
+            mem_mb = self.allocated_memory(profile)
+            arguments = [
+                self.emulator, '@' + self.device, *port_args, '-accel', 'on', '-gpu',
+                'host' if graphics == 'opengl' else graphics,
+                '-cores', str(self.allocated_cores(profile)), '-memory', str(mem_mb),
+                '-netspeed', model.cellular_speed,
+                '-no-metrics', '-feature', '-WiFiPacketStream',
+            ]
+            if IS_MACOS:
+                arguments.extend(('-crash-report-mode', 'disabled'))
+            if self.root_mode:
+                arguments.append('-writable-system')
+            if proxy_url:
+                arguments.extend(('-http-proxy', proxy_url))
+            if boot_image is not None:
+                arguments.extend(('-ramdisk', boot_image))
+            if sim_path is not None:
+                arguments.extend(('-icc-profile', sim_path))
+            if graphics in ('auto', 'opengl', 'software'):
+                arguments.extend(('-feature', '-Vulkan'))
+            if not profile.quick_boot or graphics == 'software':
+                arguments.append('-no-snapshot')
+            elif cold_boot or hardware_changed:
+                arguments.append('-no-snapshot-load')
+            if mem_mb < 2560:
+                arguments.append('-lowram')
+            if not audio:
+                arguments.append('-no-audio')
+            if radio_disk is not None:
+                arguments.extend(('-qemu', '-set', f'drive.system.file={radio_disk.as_posix()}',
+                                  '-set', 'drive.system.format=qcow2'))
+            try:
+                self.log.parent.mkdir(parents=True, exist_ok=True)
+                with self.log.open('wb') as log:
+                    self.process = self.launch_engine(arguments, log)
+            except OSError:
+                release_port(port)
+                raise
+        except BaseException:
+            if bridge is not None:
+                bridge.stop()
             raise
+        self.proxy_bridge = bridge
+        self.root_elevated = False
         self.port = port
         self.serial = f'emulator-{port}'
         self.started = time.monotonic()
@@ -732,14 +775,17 @@ class Android:
         data_size = '16G' if profile.unlimited else ('8G' if mem_mb >= 4096 else '4G')
         config = {
             'AvdId': self.device, 'avd.ini.displayname': f'VietDroid - {self.name}', 'avd.ini.encoding': 'UTF-8',
-            'abi.type': ANDROID_ABI, 'tag.id': 'google_apis_playstore', 'tag.display': 'Google Play',
-            'image.sysdir.1': IMAGE, 'hw.cpu.arch': CPU_ARCH,
+            'abi.type': ANDROID_ABI,
+            'tag.id': 'google_apis' if self.root_mode else 'google_apis_playstore',
+            'tag.display': 'Google APIs' if self.root_mode else 'Google Play',
+            'image.sysdir.1': self.image_dir, 'hw.cpu.arch': CPU_ARCH,
             'hw.gpu.enabled': 'yes', 'hw.gsmModem': 'yes', **hardware,
             'hw.initialOrientation': 'Portrait', 'hw.keyboard': 'yes', 'hw.mainKeys': 'no',
             'hw.device.name': self.model_id, 'hw.device.manufacturer': model.manufacturer,
             'hw.camera.back': 'none', 'hw.camera.front': 'none',
             'disk.dataPartition.size': data_size,
-            'showDeviceFrame': 'no', 'skin.dynamic': 'yes', 'PlayStore.enabled': 'true',
+            'showDeviceFrame': 'no', 'skin.dynamic': 'yes',
+            'PlayStore.enabled': 'false' if self.root_mode else 'true',
         }
         if self.guest_serial:
             config['kernel.parameters'] = f'androidboot.serialno={self.guest_serial}'
@@ -751,7 +797,8 @@ class Android:
         write_config(config_path, config)
         write_config(self.avd_home / f'{self.device}.ini',
                      {'avd.ini.encoding': 'UTF-8', 'path': self.device_dir, 'target': 'android-34'})
-        return any(f'{key}={value}' not in previous for key, value in hardware.items())
+        tracked = {**hardware, 'image.sysdir.1': self.image_dir, 'tag.id': config['tag.id']}
+        return any(f'{key}={value}' not in previous for key, value in tracked.items())
 
     def command(self, *arguments, timeout=4):
         serial = self.serial
@@ -816,6 +863,9 @@ class Android:
             return 'starting'
         if self.radio and not self.radio_marker.is_file():
             write_text(self.radio_marker, '')
+        if self.root_mode and not self.root_elevated:
+            self.command('root', timeout=10)
+            self.root_elevated = True
         return 'ready'
 
     def focused_window(self):
@@ -867,6 +917,10 @@ class Android:
     def reap(self):
         release_port(self.port)
         self.remove_engine_alias()
+        if self.proxy_bridge is not None:
+            self.proxy_bridge.stop()
+            self.proxy_bridge = None
+        self.root_elevated = False
         self.process = self.port = self.serial = self.probe = None
         self.direct_qemu = False
         self.abort_cleanup_attempted = False
@@ -1313,6 +1367,7 @@ class Window:
         self.sdk_install_job = None
         self.sdk_install_cancel = None
         self.sdk_install_state = None
+        self.proxy_test_job = None
         self.update_check_job = None
         self.update_download_job = None
         self.update_download_cancel = None
@@ -1403,6 +1458,12 @@ class Window:
         style.configure('TCheckbutton', background=CARD, foreground=TEXT, indicatorcolor=PAGE)
         style.map('TCheckbutton', background=[('active', CARD)], foreground=[('disabled', '#8495AE')],
                   indicatorcolor=[('selected', '#2395ED')])
+        style.configure('Small.TButton', background='#243953', foreground='#9CDDFF', bordercolor='#466382',
+                        lightcolor='#466382', darkcolor='#466382', borderwidth=1, relief='solid',
+                        focusthickness=0, padding=(8, 2), anchor='center', font=self.ui_font(9, True))
+        style.map('Small.TButton',
+                  background=[('disabled', '#1B283B'), ('pressed', '#146FCA'), ('active', '#305579')],
+                  foreground=[('disabled', '#6F849E'), ('active', '#FFFFFF')])
         style.configure('Machine.Treeview', rowheight=round(43 * self.dpi / 96), borderwidth=0,
                         background='#17263C', fieldbackground='#17263C', foreground=TEXT, padding=0)
         style.layout('Machine.Treeview', [('Treeview.treearea', {'sticky': 'nswe'})])
@@ -1414,32 +1475,87 @@ class Window:
         style.map('Machine.Treeview', background=[('selected', '#22486B')], foreground=[('selected', '#DFF3FF')])
         style.configure('Vertical.TScrollbar', background='#304968', troughcolor=CARD, bordercolor=CARD,
                         arrowcolor=MUTED, lightcolor='#304968', darkcolor='#304968', arrowsize=11)
-        sidebar = tk.Frame(root, bg=BANNER, padx=17, pady=14, highlightthickness=1, highlightbackground=CARD_BORDER)
-        sidebar.pack(side='left', fill='y')
-        self.logo_view = tk.Label(sidebar, bg=BANNER, borderwidth=0)
-        self.logo_view.pack(pady=(0, 3))
-        self.label(sidebar, 'VietDroid', 23, bg=BANNER, bold=True).pack()
-        self.label(sidebar, 'Android 14 · SDK 34 · CH Play', 10, MUTED, BANNER).pack(pady=(1, 11))
-        self.new_button = self.button(sidebar, '+ Tạo máy', self.show_create_panel, True)
-        self.new_button.pack(fill='x', pady=(0, 11))
+        sidebar_shell = tk.Frame(root, bg=BANNER, highlightthickness=1, highlightbackground=CARD_BORDER)
+        sidebar_shell.pack(side='left', fill='y')
+        sidebar_canvas = tk.Canvas(sidebar_shell, bg=BANNER, highlightthickness=0, borderwidth=0)
+        sidebar_scroll = ttk.Scrollbar(sidebar_shell, orient='vertical', command=sidebar_canvas.yview)
+        sidebar_canvas.configure(yscrollcommand=sidebar_scroll.set)
+        sidebar_canvas.pack(side='left', fill='both', expand=True)
+        sidebar = tk.Frame(sidebar_canvas, bg=BANNER, padx=15, pady=10)
+        sidebar_window = sidebar_canvas.create_window((0, 0), window=sidebar, anchor='nw')
 
-        performance = ttk.Frame(sidebar, style='Performance.TFrame', padding=(12, 10))
+        def sync_sidebar_scroll(_event=None):
+            req_w = max(sidebar.winfo_reqwidth(), round(238 * self.dpi / 96))
+            req_h = sidebar.winfo_reqheight()
+            vis_h = sidebar_canvas.winfo_height()
+            if int(float(sidebar_canvas.cget('width'))) != req_w:
+                sidebar_canvas.configure(width=req_w)
+            sidebar_canvas.itemconfigure(sidebar_window, width=req_w, height=max(req_h, vis_h))
+            sidebar_canvas.configure(scrollregion=(0, 0, req_w, max(req_h, vis_h)))
+            need_scroll = vis_h > 10 and req_h > vis_h + 2
+            if need_scroll and not sidebar_scroll.winfo_manager():
+                sidebar_scroll.pack(side='right', fill='y')
+            elif not need_scroll and sidebar_scroll.winfo_manager():
+                sidebar_scroll.pack_forget()
+                sidebar_canvas.yview_moveto(0)
+
+        def scroll_sidebar_wheel(event):
+            if sidebar_scroll.winfo_manager():
+                delta = -1 if event.delta > 0 else 1
+                sidebar_canvas.yview_scroll(delta, 'units')
+
+        sidebar.bind('<Configure>', sync_sidebar_scroll)
+        sidebar_canvas.bind('<Configure>', sync_sidebar_scroll)
+        sidebar_canvas.bind('<MouseWheel>', scroll_sidebar_wheel)
+        sidebar.bind('<MouseWheel>', scroll_sidebar_wheel)
+        if IS_LINUX:
+            for w in (sidebar_canvas, sidebar):
+                w.bind('<Button-4>', lambda _e: sidebar_canvas.yview_scroll(-1, 'units') if sidebar_scroll.winfo_manager() else None)
+                w.bind('<Button-5>', lambda _e: sidebar_canvas.yview_scroll(1, 'units') if sidebar_scroll.winfo_manager() else None)
+
+        self.logo_view = tk.Label(sidebar, bg=BANNER, borderwidth=0)
+        self.logo_view.pack(pady=(0, 2))
+        self.label(sidebar, 'VietDroid', 21, bg=BANNER, bold=True).pack()
+        self.label(sidebar, 'Android 14 · SDK 34 · CH Play', 9, MUTED, BANNER).pack(pady=(0, 8))
+        self.new_button = self.button(sidebar, '+ Tạo máy', self.show_create_panel, True)
+        self.new_button.pack(fill='x', pady=(0, 8))
+
+        performance = ttk.Frame(sidebar, style='Performance.TFrame', padding=(11, 8))
         performance.pack(fill='x')
-        self.label(performance, 'Hiệu năng', 14, bold=True).pack(anchor='w', pady=(0, 5))
+        self.label(performance, 'Hiệu năng', 13, bold=True).pack(anchor='w', pady=(0, 4))
         self.label(performance, 'Chế độ', 10, MUTED).pack(anchor='w')
         self.profile = ttk.Combobox(performance, values=tuple(PROFILES), state='readonly', width=19)
-        self.profile.pack(fill='x', pady=(2, 4))
+        self.profile.pack(fill='x', pady=(2, 3))
         self.profile.bind('<<ComboboxSelected>>', self.profile_changed)
-        self.specs = self.label(performance, '', 10, '#BBD3E8', justify='left')
-        self.specs.pack(anchor='w', pady=(0, 6))
+        self.specs = self.label(performance, '', 9, '#BBD3E8', justify='left')
+        self.specs.pack(anchor='w', pady=(0, 5))
         self.graphics_label = self.label(performance, 'Đồ họa', 10, MUTED)
         self.graphics_label.pack(anchor='w')
         self.graphics = ttk.Combobox(performance, values=tuple(GRAPHICS), state='readonly', width=19)
-        self.graphics.pack(fill='x', pady=(2, 5))
+        self.graphics.pack(fill='x', pady=(2, 4))
         self.graphics.bind('<<ComboboxSelected>>', lambda _event: self.save_options())
         self.sound = tk.BooleanVar()
         self.audio = ttk.Checkbutton(performance, text='Bật âm thanh', variable=self.sound, command=self.save_options)
         self.audio.pack(anchor='w')
+        self.root_var = tk.BooleanVar()
+        self.root_check = ttk.Checkbutton(performance, text='Bật Root (adb root / su)', variable=self.root_var,
+                                          command=self.root_toggled)
+        self.root_check.pack(anchor='w', pady=(2, 4))
+
+        proxy_head = tk.Frame(performance, bg=CARD)
+        proxy_head.pack(fill='x', pady=(1, 2))
+        self.label(proxy_head, 'Proxy riêng', 10, MUTED).pack(side='left')
+        self.proxy_test_button = ttk.Button(proxy_head, text='Test', command=self.test_selected_proxy,
+                                            style='Small.TButton', width=5)
+        self.proxy_test_button.pack(side='right')
+        self.proxy_mode_box = ttk.Combobox(performance, values=tuple(PROXY_MODES), state='readonly', width=19)
+        self.proxy_mode_box.pack(fill='x', pady=(0, 3))
+        self.proxy_mode_box.bind('<<ComboboxSelected>>', lambda _event: self.save_options())
+        self.proxy_addr_var = tk.StringVar()
+        self.proxy_entry = ttk.Entry(performance, textvariable=self.proxy_addr_var, style='MachineName.TEntry', width=19)
+        self.proxy_entry.pack(fill='x', pady=(0, 1))
+        self.proxy_entry.bind('<FocusOut>', lambda _event: self.save_options())
+        self.proxy_entry.bind('<Return>', lambda _event: self.save_options())
 
         self.sdk_button = self.button(sidebar, 'Chọn Android SDK', self.pick_sdk)
         guide = self.button(sidebar, 'Hướng dẫn', lambda: self.open_text(APP_DIR / 'README.md'))
@@ -1454,8 +1570,8 @@ class Window:
         for item, icon in utility_icons:
             item.configure(style='Utility.TButton', compound='left')
             self.icon_buttons.append((item, icon))
-            item.pack(fill='x', pady=(4, 0))
-        self.label(sidebar, f'v{APP_VERSION} · {APP_COPYRIGHT}', 9, MUTED, BANNER).pack(side='bottom', pady=(10, 0))
+            item.pack(fill='x', pady=(3, 0))
+        self.label(sidebar, f'v{APP_VERSION} · {APP_COPYRIGHT}', 9, MUTED, BANNER).pack(side='bottom', pady=(8, 0))
 
         main = tk.Frame(root, bg=PAGE, padx=16, pady=13)
         main.pack(side='left', fill='both', expand=True)
@@ -1607,6 +1723,7 @@ class Window:
 
         self.notice = self.label(main, '', 10, MUTED, PAGE, anchor='w', justify='left', wraplength=600)
         self.notice.pack(fill='x', pady=(4, 0))
+        main.bind('<Configure>', lambda ev: self.notice.configure(wraplength=max(240, ev.width - 36)))
         self.refresh_art()
         self.rebuild_list()
         root.bind('<Configure>', self.update_dpi, add='+')
@@ -1614,6 +1731,7 @@ class Window:
 
     def show_centered(self):
         root = self.root
+        root.resizable(True, True)
         root.update_idletasks()
         area = monitor_work_area(root, self.monitor)
         scale = self.dpi / 96
@@ -1623,11 +1741,25 @@ class Window:
             extra_width, extra_height = 2 * border, 2 * border + title_height
         else:
             extra_width, extra_height = 16, 48
-        min_width, min_height = root.winfo_reqwidth(), root.winfo_reqheight()
-        width = min(max(round(980 * scale), min_width), area.right - area.left - extra_width)
-        height = min(max(round(620 * scale), min_height), area.bottom - area.top - extra_height)
+        max_width = max(480, area.right - area.left - extra_width)
+        max_height = max(420, area.bottom - area.top - extra_height)
+        min_width = min(round(760 * scale), max_width)
+        min_height = min(round(540 * scale), max_height)
+        wanted_w = round(1120 * scale)
+        wanted_h = round(700 * scale)
+        size_file = DATA / 'window-size.json'
+        try:
+            saved = json.loads(size_file.read_text(encoding='utf-8'))
+            if isinstance(saved, dict):
+                sw, sh = int(saved.get('width', 0)), int(saved.get('height', 0))
+                if sw >= min_width and sh >= min_height:
+                    wanted_w, wanted_h = sw, sh
+        except (OSError, ValueError, TypeError):
+            pass
+        width = min(max(wanted_w, min_width), max_width)
+        height = min(max(wanted_h, min_height), max_height)
         x, y = centered_position(area, width + extra_width, height + extra_height)
-        root.minsize(min(min_width, width), min(min_height, height))
+        root.minsize(min_width, min_height)
         root.geometry(f'{width}x{height}+{x}+{y}')
         root.deiconify()
         if IS_WINDOWS:
@@ -1998,9 +2130,15 @@ class Window:
         gpu_note = ' · Vulkan' if machine.renderer == 'host' else ''
         max_note = ' · Toàn bộ phần cứng' if profile.unlimited else ''
         weak_note = ' · Tự động máy yếu' if is_weak_host() and machine.profile == 'Siêu nhẹ' else ''
+        extra_tags = []
+        if machine.root_mode:
+            extra_tags.append('Root')
+        if machine.proxy_mode != 'none' and machine.proxy_address:
+            extra_tags.append(f'Proxy {machine.proxy_mode.upper()}')
+        tag_suffix = (' · ' + ' · '.join(extra_tags)) if extra_tags else ''
         self.specs.configure(text=f'{machine.allocated_cores(profile)} nhân CPU · {memory} MB RAM{snapshot}{max_note}\n'
                                   f'{display.width} × {display.height} · {display.density} dpi · {display.refresh_rate} Hz{gpu_note}\n'
-                                  f'Mạng ảo · {modem}{weak_note}')
+                                  f'Mạng ảo · {modem}{weak_note}{tag_suffix}')
 
     def update_graphics_label(self):
         renderer = self.selected.renderer if self.selected else None
@@ -2017,6 +2155,9 @@ class Window:
         self.graphics.set(machine.graphics if machine else '')
         self.update_graphics_label()
         self.sound.set(bool(machine and machine.audio))
+        self.root_var.set(bool(machine and machine.root_mode))
+        self.proxy_mode_box.set(PROXY_MODE_LABELS.get(machine.proxy_mode, 'Không dùng') if machine else 'Không dùng')
+        self.proxy_addr_var.set(machine.proxy_address if machine else '')
         if machine:
             self.update_specs(PROFILES[machine.profile])
         else:
@@ -2240,17 +2381,75 @@ class Window:
         self.save_options()
         self.update_specs(profile)
 
+    def root_toggled(self):
+        machine = self.selected
+        if not machine or machine.running or machine.busy:
+            return
+        self.save_options()
+        if machine.root_mode:
+            self.notice.configure(
+                text='Đã bật Root (Android 14 Google APIs: adb root & su). Nên tạo máy riêng cho Root để không xung đột dữ liệu CH Play.'
+            )
+        else:
+            self.notice.configure(text='Đã tắt Root (quay lại chế độ Android 14 Google Play sạch).')
+
+    def test_selected_proxy(self):
+        machine = self.selected
+        if not machine or self.closing or self.proxy_test_job is not None:
+            return
+        self.save_options()
+        if machine.proxy_mode == 'none':
+            self.notice.configure(text='Chọn loại Proxy (HTTP hoặc SOCKS5) và nhập ip:port[:user:pass] để kiểm tra.')
+            return
+        try:
+            spec = parse_proxy(machine.proxy_address, default_scheme=machine.proxy_mode)
+        except ValueError as error:
+            self.notice.configure(text=f'Proxy chưa hợp lệ: {error}')
+            return
+        if spec is None:
+            self.notice.configure(text='Nhập địa chỉ proxy (ví dụ: ip:port hoặc ip:port:user:pass) rồi bấm Test.')
+            return
+        self.notice.configure(text=f'Đang kiểm tra {spec.redacted_label()}…')
+        future = self.work.submit(test_proxy, spec, 8)
+        self.proxy_test_job = future
+        self.refresh()
+
+        def poll_proxy():
+            if not future.done():
+                self.root.after(150, poll_proxy)
+                return
+            self.proxy_test_job = None
+            try:
+                info = future.result()
+            except Exception as error:
+                self.notice.configure(text=f'Proxy lỗi: {error}')
+            else:
+                country = f' ({info["country"]})' if info.get('country') else ''
+                isp = f' · {info["isp"]}' if info.get('isp') else ''
+                self.notice.configure(
+                    text=f'Proxy hoạt động · IP: {info["ip"]}{country}{isp} · {info["latency_ms"]} ms'
+                )
+            self.refresh()
+
+        self.root.after(150, poll_proxy)
+
     def save_options(self):
         machine = self.selected
+        if not machine or machine.running or machine.busy:
+            return
         machine.profile = self.profile.get()
         machine.graphics = self.graphics.get()
         machine.audio = self.sound.get()
+        machine.root_mode = bool(self.root_var.get())
+        machine.proxy_mode = PROXY_MODES.get(self.proxy_mode_box.get(), 'none')
+        machine.proxy_address = self.proxy_addr_var.get().strip()
         self.update_graphics_label()
         self.update_specs(PROFILES[machine.profile])
         try:
             self.save_machines()
         except OSError as error:
             messagebox.showwarning('VietDroid', str(error), parent=self.root)
+        self.refresh()
 
     def save_machines(self):
         data = {'next_index': self.next_index, 'deleting': sorted(self.deleting),
@@ -2299,8 +2498,12 @@ class Window:
         elif sdk_installing and self.sdk_install_state is not None:
             title, message, progress_fraction = self.sdk_install_state
         elif machine and not installed and not machine.busy and not running:
-            title = 'Chưa cài Android 14'
-            message = 'Bấm Cài Android 14 để tự động tải và cài Android 14 (~2 GB), không cần Android Studio.'
+            if machine.root_mode:
+                title = 'Chưa cài gói Android 14 Root'
+                message = 'Bấm Cài gói Root để tự động tải ảnh Android 14 Google APIs (~1.5 GB, có sẵn adb root & su).'
+            else:
+                title = 'Chưa cài Android 14'
+                message = 'Bấm Cài Android 14 để tự động tải và cài Android 14 (~2 GB), không cần Android Studio.'
         if connected and IS_WINDOWS:
             window = machine.window_handle()
             if window and USER32.IsHungAppWindow(window):
@@ -2315,13 +2518,20 @@ class Window:
         else:
             self.update_progress(title in ('Đang mở Android', 'Đang khởi động', 'Đang chờ Android'))
         settings_state = 'readonly' if editable else 'disabled'
-        for choice in (self.profile, self.graphics):
+        for choice in (self.profile, self.graphics, self.proxy_mode_box):
             if str(choice.cget('state')) != settings_state:
                 choice.configure(state=settings_state)
+        proxy_active = bool(editable and machine and machine.proxy_mode != 'none')
+        proxy_entry_state = 'normal' if proxy_active else 'disabled'
+        if str(self.proxy_entry.cget('state')) != proxy_entry_state:
+            self.proxy_entry.configure(state=proxy_entry_state)
         selectmode = 'browse' if can_switch_machine else 'none'
         if str(self.selector.cget('selectmode')) != selectmode:
             self.selector.configure(selectmode=selectmode)
-        start_text = 'Cài Android 14' if (sdk_installing or (machine and not installed)) else 'Khởi động'
+        if sdk_installing or (machine and not installed):
+            start_text = 'Cài gói Root' if (machine and machine.root_mode) else 'Cài Android 14'
+        else:
+            start_text = 'Khởi động'
         if self.start_button.cget('text') != start_text:
             self.start_button.configure(text=start_text)
         stop_text = 'Hủy tải' if busy_overlay else 'Dừng'
@@ -2335,7 +2545,9 @@ class Window:
         if self.play_button.cget('text') != play_text:
             self.play_button.configure(text=play_text)
         for button, active in (
-            (self.audio, editable), (self.sdk_button, can_change_sdk), (self.new_button, can_switch_machine),
+            (self.audio, editable), (self.root_check, editable),
+            (self.proxy_test_button, proxy_active and self.proxy_test_job is None),
+            (self.sdk_button, can_change_sdk), (self.new_button, can_switch_machine),
             (self.confirm_create, self.creating_machine and can_switch_machine),
             (self.delete_button, can_start_selected and self.delete_candidate is None),
             (self.log_button, machine),
@@ -2346,7 +2558,8 @@ class Window:
             (self.cold_button, can_start_selected and installed and PROFILES[machine.profile].quick_boot
              and machine.renderer != 'software'),
             (self.stop_button, busy_overlay or available),
-            (self.play_button, connected or (available and machine.awaiting_ui)), (self.apk_button, connected),
+            (self.play_button, (connected and not machine.root_mode) or (available and machine.awaiting_ui)),
+            (self.apk_button, connected),
         ):
             if button is None:
                 continue
@@ -2391,7 +2604,7 @@ class Window:
                 or self.sdk_install_job is not None or self.update_download_job is not None):
             return
         if not machine.installed:
-            self.start_sdk_setup()
+            self.start_sdk_setup(root_mode=machine.root_mode)
             return
         self.clear_notice()
         previous_radio = machine.radio
@@ -2479,7 +2692,10 @@ class Window:
             machine.awaiting_ui = readiness == 'waiting'
             if readiness == 'ready':
                 machine.booted = True
-                machine.status = ('Android sẵn sàng', 'Mở CH Play để tìm và cài ứng dụng.')
+                if machine.root_mode:
+                    machine.status = ('Android Root sẵn sàng', 'Đã bật quyền Root (adb root & su). Dùng Cài APK để cài ứng dụng.')
+                else:
+                    machine.status = ('Android sẵn sàng', 'Mở CH Play để tìm và cài ứng dụng.')
             elif readiness == 'waiting':
                 machine.status = ('Android đang chậm phản hồi', 'Bấm Wait trong cửa sổ Android để tiếp tục.')
             elif readiness == 'model_mismatch':
@@ -2494,24 +2710,28 @@ class Window:
             elif time.monotonic() - machine.started > 120:
                 machine.status = ('Đang chờ Android', 'Mở Nhật ký máy để xem tiến trình.')
 
-    def start_sdk_setup(self, automatic=False):
+    def start_sdk_setup(self, automatic=False, root_mode=False):
         if self.sdk_install_job is not None or self.closing:
             return
-        if Android(self.sdk).installed:
+        probe_settings = {'root_mode': True} if root_mode else None
+        if Android(self.sdk, settings=probe_settings).installed:
             return
         self.clear_notice()
         cancel = threading.Event()
         self.sdk_install_cancel = cancel
-        self.sdk_install_state = ('Đang chuẩn bị cài Android 14', 'Đang kết nối máy chủ Google Android SDK…', 0.02)
+        pkg_title = 'Android 14 Root' if root_mode else 'Android 14'
+        self.sdk_install_state = (f'Đang chuẩn bị cài {pkg_title}', 'Đang kết nối máy chủ Google Android SDK…', 0.02)
 
         def on_progress(title, detail, fraction):
             self.sdk_install_state = (title, detail, fraction)
 
-        future = self.work.submit(install_android_sdk, self.sdk, cancel, on_progress)
+        future = self.work.submit(install_android_sdk, self.sdk, cancel, on_progress, root_mode)
         self.sdk_install_job = future
-        self.analytics.track('android_setup_start', automatic=automatic)
+        self.analytics.track('android_setup_start', automatic=automatic, root_mode=root_mode)
         if automatic:
             self.notice.configure(text='Máy chưa có Android 14. VietDroid đang tự động tải và cài đặt (~2 GB)…')
+        elif root_mode:
+            self.notice.configure(text='Đang tải gói Android 14 Root (Google APIs ~1.5 GB) từ máy chủ Google…')
         self.refresh()
 
         def poll_setup():
@@ -2814,6 +3034,12 @@ class Window:
     def shutdown(self, launch_uninstaller=False, launch_update=False):
         if self.progress_job is not None:
             self.root.after_cancel(self.progress_job)
+        with contextlib.suppress(OSError, tk.TclError):
+            if self.root.state() == 'normal':
+                write_text(DATA / 'window-size.json', json.dumps({
+                    'width': self.root.winfo_width(),
+                    'height': self.root.winfo_height(),
+                }))
         self.work.shutdown(wait=False, cancel_futures=True)
         uninstaller = self.uninstaller if launch_uninstaller else None
         installer = self.pending_update_installer if launch_update else None

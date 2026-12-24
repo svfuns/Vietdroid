@@ -34,6 +34,7 @@ EXE_SUFFIX = '.exe' if IS_WINDOWS else ''
 
 REPOSITORY_XML = 'https://dl.google.com/android/repository/repository2-3.xml'
 PLAYSTORE_SYSIMG_XML = 'https://dl.google.com/android/repository/sys-img/google_apis_playstore/sys-img2-3.xml'
+GOOGLE_APIS_SYSIMG_XML = 'https://dl.google.com/android/repository/sys-img/google_apis/sys-img2-3.xml'
 USER_AGENT = 'VietDroid/1.0'
 MIN_FREE_BYTES_FULL = 6 * 1024 * 1024 * 1024  # 6 GiB needed to download + extract Android 14 image safely
 
@@ -51,7 +52,7 @@ class PackageSpec(NamedTuple):
     extra_space_bytes: int
 
 
-REQUIRED_PACKAGES = (
+CORE_PACKAGES = (
     PackageSpec(
         'platform-tools',
         'Platform-Tools (ADB)',
@@ -68,15 +69,28 @@ REQUIRED_PACKAGES = (
         f'emulator/emulator{EXE_SUFFIX}',
         1200 * 1024 * 1024,
     ),
-    PackageSpec(
-        f'system-images;android-34;google_apis_playstore;{ANDROID_ABI}',
-        f'Ảnh Android 14 Google Play ({ANDROID_ABI})',
-        PLAYSTORE_SYSIMG_XML,
-        f'system-images/android-34/google_apis_playstore/{ANDROID_ABI}',
-        f'system-images/android-34/google_apis_playstore/{ANDROID_ABI}/system.img',
-        4600 * 1024 * 1024,
-    ),
 )
+
+PLAYSTORE_IMAGE_PACKAGE = PackageSpec(
+    f'system-images;android-34;google_apis_playstore;{ANDROID_ABI}',
+    f'Ảnh Android 14 Google Play ({ANDROID_ABI})',
+    PLAYSTORE_SYSIMG_XML,
+    f'system-images/android-34/google_apis_playstore/{ANDROID_ABI}',
+    f'system-images/android-34/google_apis_playstore/{ANDROID_ABI}/system.img',
+    4600 * 1024 * 1024,
+)
+
+ROOT_IMAGE_PACKAGE = PackageSpec(
+    f'system-images;android-34;google_apis;{ANDROID_ABI}',
+    f'Ảnh Android 14 Root ({ANDROID_ABI})',
+    GOOGLE_APIS_SYSIMG_XML,
+    f'system-images/android-34/google_apis/{ANDROID_ABI}',
+    f'system-images/android-34/google_apis/{ANDROID_ABI}/system.img',
+    4600 * 1024 * 1024,
+)
+
+REQUIRED_PACKAGES = (*CORE_PACKAGES, PLAYSTORE_IMAGE_PACKAGE)
+ROOT_REQUIRED_PACKAGES = (*CORE_PACKAGES, ROOT_IMAGE_PACKAGE)
 
 
 class ResolvedPackage(NamedTuple):
@@ -101,9 +115,10 @@ def _format_mb(byte_count):
     return f'{byte_count / (1024 * 1024):,.0f}'.replace(',', '.')
 
 
-def missing_packages(sdk_dir):
+def missing_packages(sdk_dir, root_mode=False):
     root = Path(sdk_dir)
-    return [spec for spec in REQUIRED_PACKAGES if not (root / spec.check_rel).is_file()]
+    specs = ROOT_REQUIRED_PACKAGES if root_mode else REQUIRED_PACKAGES
+    return [spec for spec in specs if not (root / spec.check_rel).is_file()]
 
 
 def choose_install_sdk(preferred):
@@ -372,15 +387,17 @@ def _extract_archive(archive_path, target_dir, cancel_event, on_progress):
         raise
 
 
-def install_android_sdk(sdk_dir, cancel_event, progress_callback):
+def install_android_sdk(sdk_dir, cancel_event, progress_callback, root_mode=False):
     sdk_dir = choose_install_sdk(sdk_dir)
-    needed = missing_packages(sdk_dir)
+    needed = missing_packages(sdk_dir, root_mode=root_mode)
     if not needed:
         (sdk_dir / 'platforms').mkdir(parents=True, exist_ok=True)
-        progress_callback('Android 14 đã sẵn sàng', 'Đã có đủ Android Emulator, Platform-Tools và Android 14.', 1.0)
+        label = 'Android 14 Root đã sẵn sàng' if root_mode else 'Android 14 đã sẵn sàng'
+        progress_callback(label, 'Đã có đủ Android Emulator, Platform-Tools và ảnh hệ điều hành.', 1.0)
         return sdk_dir
 
-    progress_callback('Đang kiểm tra gói Android 14', 'Đang kết nối máy chủ Google Android SDK…', 0.02)
+    progress_callback('Đang kiểm tra gói Android 14 Root' if root_mode else 'Đang kiểm tra gói Android 14',
+                      'Đang kết nối máy chủ Google Android SDK…', 0.02)
     resolved = resolve_packages(needed)
 
     # Check free disk space for download + extraction.

@@ -12,6 +12,7 @@ __pycache__/
 
 # Built binaries (do not bloat git repo)
 VietDroid.exe
+VietDroid-test.exe
 VietDroid-Setup.exe
 website/downloads/*.exe
 website/downloads/*.dmg
