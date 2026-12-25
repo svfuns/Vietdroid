@@ -37,7 +37,7 @@ else:
 
 
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APP_VERSION = '1.23.12.12.16.05'
+APP_VERSION = '1.23.12.12.16.06'
 APP_COPYRIGHT = '© 2026 Vietdroid.com'
 CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
 if IS_WINDOWS:
@@ -219,8 +219,11 @@ PROFILES = {
     'Siêu nhẹ': Profile(2, 2048, 360, 160, 30, False, True),
 }
 GRAPHICS = {
-    'Tự động': 'auto', 'GPU của máy': 'host',
-    'Tương thích (OpenGL)': 'opengl', 'Kết xuất bằng CPU': 'software',
+    'Tự động': 'auto',
+    'GPU của máy': 'host',
+    'GPU của máy (Vulkan)': 'vulkan',
+    'Tương thích (OpenGL)': 'opengl',
+    'Kết xuất bằng CPU': 'software',
 }
 
 
@@ -388,13 +391,54 @@ def storage_home(value):
     raise ValueError('Đường dẫn lưu máy ảo phải có tên ổ đĩa hoặc đường dẫn mạng đầy đủ.')
 
 
+def is_writable_dir(path):
+    path = Path(path)
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / '.vietdroid_write_test'
+        probe.write_bytes(b'ok')
+        probe.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def ensure_android_user_dir(env):
+    """Ensure ~/.android exists so Android Emulator & adb never hang on clean Windows profiles."""
+    primary = Path.home() / '.android'
+    if is_writable_dir(primary):
+        return primary
+    fallback = DATA / '.android'
+    if is_writable_dir(fallback):
+        env.setdefault('ANDROID_USER_HOME', str(fallback))
+        return fallback
+    return primary
+
+
+def default_new_avds_dir():
+    if IS_WINDOWS:
+        anchor = Path(DEFAULT_NEW_AVDS.anchor)
+        if anchor.is_dir():
+            probe_target = DEFAULT_NEW_AVDS if DEFAULT_NEW_AVDS.exists() else anchor
+            try:
+                probe = probe_target / '.vietdroid_write_test'
+                probe.write_bytes(b'ok')
+                probe.unlink(missing_ok=True)
+                return DEFAULT_NEW_AVDS
+            except OSError:
+                return AVDS
+        return AVDS
+    return DEFAULT_NEW_AVDS if Path(DEFAULT_NEW_AVDS.anchor).is_dir() else AVDS
+
+
 def external_storage(index, home):
-    if not home.is_dir() or home.resolve() != home:
+    if not home.is_dir():
         raise OSError(f'Không mở được thư mục lưu máy ảo {home}. Kiểm tra ổ đĩa rồi thử lại.')
+    resolved_home = home.resolve()
     device = f'VietDroid_Android14_{index}'
     paths = (home / f'{device}.avd', home / f'{device}.ini', home / f'.{device}.owner')
     for path in paths:
-        if path.resolve() != path:
+        if path.resolve().parent != resolved_home:
             raise ValueError(f'Đường dẫn máy ảo đã bị chuyển hướng ({path}).')
     return paths
 
@@ -460,6 +504,7 @@ class Android:
         self.emulator = sdk / 'emulator' / f'emulator{EXE_SUFFIX}'
         self.adb = sdk / 'platform-tools' / f'adb{EXE_SUFFIX}'
         env = dict(os.environ, ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk), ANDROID_AVD_HOME=str(self.avd_home))
+        ensure_android_user_dir(env)
         if IS_MACOS:
             env.setdefault('ADB_LIBUSB', '1')
         self.env = env
@@ -639,12 +684,13 @@ class Android:
                         else:
                             raise
                 cold_boot = cold_boot or not self.radio_marker.is_file()
+            ensure_android_user_dir(self.env)
             port = claim_port(self.radio.console_port if self.radio else None)
             port_args = ('-port', str(port)) if port <= 5584 else ('-ports', f'{port},{port + 1}')
             mem_mb = self.allocated_memory(profile)
+            gpu_arg = 'host' if graphics in ('opengl', 'vulkan') else graphics
             arguments = [
-                self.emulator, '@' + self.device, *port_args, '-accel', 'on', '-gpu',
-                'host' if graphics == 'opengl' else graphics,
+                self.emulator, '@' + self.device, *port_args, '-accel', 'on', '-gpu', gpu_arg,
                 '-cores', str(self.allocated_cores(profile)), '-memory', str(mem_mb),
                 '-netspeed', model.cellular_speed,
                 '-no-metrics', '-feature', '-WiFiPacketStream',
@@ -659,7 +705,8 @@ class Android:
                 arguments.extend(('-ramdisk', boot_image))
             if sim_path is not None:
                 arguments.extend(('-icc-profile', sim_path))
-            if graphics in ('auto', 'opengl', 'software'):
+            # Disable Vulkan unless explicitly chosen: prevents RTX/NVIDIA VkEmulation freezes & blank WebViews.
+            if graphics != 'vulkan':
                 arguments.extend(('-feature', '-Vulkan'))
             if not profile.quick_boot or graphics == 'software':
                 arguments.append('-no-snapshot')
@@ -712,7 +759,10 @@ class Android:
         libraries = launcher / 'lib64'
         qt = libraries / 'qt'
         original = launcher / 'qemu' / 'windows-x86_64' / 'qemu-system-x86_64.exe'
-        alias = original.with_name(f'VietDroid_{self.name}.exe')
+        ascii_name = unicodedata.normalize('NFKD', self.name).encode('ascii', 'ignore').decode('ascii')
+        safe_slug = re.sub(r'[^A-Za-z0-9_-]+', '_', ascii_name).strip('_')[:24]
+        alias_label = f'{self.index}_{safe_slug}' if safe_slug else f'May_{self.index}'
+        alias = original.with_name(f'VietDroid_{alias_label}.exe')
         try:
             os.link(original, alias)
         except FileExistsError:
@@ -767,7 +817,7 @@ class Android:
         mem_mb = self.allocated_memory(profile)
         hardware = {
             'hw.cpu.ncore': self.allocated_cores(profile), 'hw.ramSize': mem_mb,
-            'hw.gpu.mode': 'host' if graphics == 'opengl' else graphics,
+            'hw.gpu.mode': 'host' if graphics in ('opengl', 'vulkan') else graphics,
             'hw.lcd.width': display.width, 'hw.lcd.height': display.height,
             'hw.lcd.density': display.density, 'hw.lcd.vsync': display.refresh_rate,
             'hw.dPad': 'no', 'hw.trackBall': 'no', 'hw.sensors.pressure': 'yes' if model.barometer else 'no',
@@ -1052,9 +1102,18 @@ def find_sdk():
         saved = SDK_PATH.read_text(encoding='utf-8-sig').strip()
     except OSError:
         saved = None
-    for location in (saved, os.environ.get('ANDROID_HOME'), os.environ.get('ANDROID_SDK_ROOT'), default):
-        if location and Android(Path(location)).installed:
-            return Path(location)
+    candidates = [Path(loc) for loc in (saved, os.environ.get('ANDROID_HOME'), os.environ.get('ANDROID_SDK_ROOT'), default) if loc]
+    for path in candidates:
+        if Android(path).installed:
+            return path
+    for path in candidates:
+        try:
+            if (path.is_dir()
+                    and ((path / 'emulator' / f'emulator{EXE_SUFFIX}').is_file()
+                         or (path / 'platform-tools' / f'adb{EXE_SUFFIX}').is_file())):
+                return path
+        except OSError:
+            continue
     return default
 
 
@@ -1613,16 +1672,16 @@ class Window:
         self.start_button = self.button(controls, 'Khởi động', self.start, True)
         self.stop_button = self.button(controls, 'Dừng', self.stop)
         self.stop_button.configure(style='Danger.TButton')
-        self.play_button = self.button(controls, 'Mở CH Play', self.open_store)
+        self.play_button = self.button(controls, 'CH Play', self.open_store)
         self.apk_button = self.button(controls, 'Cài APK', self.install_apk)
-        self.cold_button = self.button(controls, 'Khởi động từ đầu', lambda: self.start(cold_boot=True))
+        self.cold_button = self.button(controls, 'Khởi động lại', lambda: self.start(cold_boot=True))
         controls_with_icons = ((self.start_button, 'start'), (self.stop_button, 'stop'), (self.play_button, 'play'),
                                (self.apk_button, 'apk'), (self.cold_button, 'restart'))
         for column, (item, icon) in enumerate(controls_with_icons):
             controls.columnconfigure(column, weight=1)
             item.configure(compound='top')
             self.icon_buttons.append((item, icon))
-            item.grid(row=0, column=column, sticky='ew', padx=(0, 7 if column < 4 else 0), ipady=5)
+            item.grid(row=0, column=column, sticky='ew', padx=(0, 6 if column < 4 else 0), ipady=5)
 
         machines = ttk.Frame(main, style='Machines.TFrame', padding=(13, 10))
         machines.pack(fill='both', expand=True)
@@ -2127,7 +2186,7 @@ class Window:
         modem = 'Giới hạn LTE' if model.cellular_speed == 'lte' else 'Tốc độ đầy đủ'
         memory = f'{machine.allocated_memory(profile):,}'.replace(',', '.')
         snapshot = ' · Snapshot' if profile.quick_boot and machine.renderer != 'software' else ''
-        gpu_note = ' · Vulkan' if machine.renderer == 'host' else ''
+        gpu_note = ' · Vulkan' if machine.renderer == 'vulkan' else (' · OpenGL' if machine.renderer in ('host', 'opengl') else '')
         max_note = ' · Toàn bộ phần cứng' if profile.unlimited else ''
         weak_note = ' · Tự động máy yếu' if is_weak_host() and machine.profile == 'Siêu nhẹ' else ''
         extra_tags = []
@@ -2143,7 +2202,8 @@ class Window:
     def update_graphics_label(self):
         renderer = self.selected.renderer if self.selected else None
         host_gpu = 'GPU Windows' if IS_WINDOWS else ('GPU macOS' if IS_MACOS else 'GPU Linux')
-        label = {'software': 'CPU', 'host': host_gpu, 'opengl': f'{host_gpu} · OpenGL'}.get(renderer)
+        label = {'software': 'CPU', 'host': f'{host_gpu} · OpenGL', 'vulkan': f'{host_gpu} · Vulkan',
+                 'opengl': f'{host_gpu} · OpenGL'}.get(renderer)
         self.graphics_label.configure(text=f'Đồ họa · {label}' if label else 'Đồ họa')
 
     def show_machine(self):
@@ -2172,7 +2232,7 @@ class Window:
             self.clear_notice()
             self.creating_machine = True
             self.machine_table.pack_forget()
-            default = DEFAULT_NEW_AVDS if Path(DEFAULT_NEW_AVDS.anchor).is_dir() else AVDS
+            default = default_new_avds_dir()
             self.create_location.set(str(default))
             self.model_search.set('')
             self.create_panel.pack(fill='both', expand=True)
@@ -2541,7 +2601,7 @@ class Window:
                        else ('Đang kiểm tra…' if self.update_check_job is not None else 'Kiểm tra cập nhật'))
         if self.update_button.cget('text') != update_text:
             self.update_button.configure(text=update_text)
-        play_text = 'Hiện Android' if machine and machine.awaiting_ui else 'Mở CH Play'
+        play_text = 'Hiện Android' if machine and machine.awaiting_ui else 'CH Play'
         if self.play_button.cget('text') != play_text:
             self.play_button.configure(text=play_text)
         for button, active in (
@@ -2708,7 +2768,7 @@ class Window:
             elif readiness == 'serial_mismatch':
                 machine.status = ('Serial Android chưa đúng', 'Dừng máy rồi khởi động từ đầu để nạp đúng serial.')
             elif time.monotonic() - machine.started > 120:
-                machine.status = ('Đang chờ Android', 'Mở Nhật ký máy để xem tiến trình.')
+                machine.status = ('Đang chờ Android', 'Thử đổi Đồ họa sang OpenGL/CPU hoặc chọn Siêu nhẹ. Xem Nhật ký máy.')
 
     def start_sdk_setup(self, automatic=False, root_mode=False):
         if self.sdk_install_job is not None or self.closing:
@@ -2915,17 +2975,17 @@ class Window:
                         ('Đã cài đặt', Path(apk).name))
 
     def pick_sdk(self):
-        folder = filedialog.askdirectory(parent=self.root, title='Chọn thư mục Android SDK', initialdir=self.sdk)
+        initial = self.sdk if self.sdk.is_dir() else DATA
+        folder = filedialog.askdirectory(parent=self.root, title='Chọn thư mục Android SDK', initialdir=initial)
         if folder:
             self.sdk = Path(folder)
             for machine in self.machines:
                 machine.set_sdk(self.sdk)
+            try:
+                write_text(SDK_PATH, folder)
+            except OSError as error:
+                messagebox.showwarning('VietDroid', str(error), parent=self.root)
             self.refresh()
-            if Android(self.sdk).installed:
-                try:
-                    write_text(SDK_PATH, folder)
-                except OSError as error:
-                    messagebox.showwarning('VietDroid', str(error), parent=self.root)
 
     def open_text(self, file):
         if file.is_file():

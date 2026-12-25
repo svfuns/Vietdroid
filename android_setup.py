@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 from typing import NamedTuple
 
@@ -121,8 +122,73 @@ def missing_packages(sdk_dir, root_mode=False):
     return [spec for spec in specs if not (root / spec.check_rel).is_file()]
 
 
+def _is_usable_dir(path):
+    try:
+        return Path(path).is_dir()
+    except OSError:
+        return False
+
+
+def _fallback_sdk_dir():
+    if IS_WINDOWS:
+        alt_drive = Path('D:/')
+        if _is_usable_dir(alt_drive):
+            try:
+                if shutil.disk_usage(alt_drive).free >= MIN_FREE_BYTES_FULL:
+                    candidate = Path('D:/VietDroid-SDK')
+                    if _can_use_or_create_dir(candidate):
+                        return candidate
+            except OSError:
+                pass
+        return Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'VietDroid' / 'Sdk'
+    if IS_MACOS:
+        return Path.home() / 'Library' / 'Application Support' / 'VietDroid' / 'Sdk'
+    return Path.home() / '.local' / 'share' / 'VietDroid' / 'Sdk'
+
+
+def _can_use_or_create_dir(path):
+    path = Path(path)
+    try:
+        if path.is_symlink() and not path.is_dir():
+            return False
+        if path.exists():
+            return path.is_dir()
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / '.vietdroid_write_test'
+        probe.write_bytes(b'ok')
+        probe.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def _ensure_sdk_dir(path):
+    path = Path(path)
+    if path.is_symlink() and not _is_usable_dir(path):
+        raise OSError(f'Đường dẫn {path} là symlink/junction bị hỏng.')
+    if path.exists() and not _is_usable_dir(path):
+        raise OSError(f'Đường dẫn {path} đang bị trùng với một tệp tin.')
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except FileExistsError as error:
+        if not _is_usable_dir(path):
+            raise OSError(f'Không tạo được thư mục {path} ({error}).') from error
+    probe = path / '.vietdroid_write_test'
+    probe.write_bytes(b'ok')
+    probe.unlink(missing_ok=True)
+    return path
+
+
 def choose_install_sdk(preferred):
     preferred = Path(preferred)
+    # If preferred path is a broken symlink/junction, colliding file, or unusable, fall back safely.
+    try:
+        exists_or_link = preferred.exists() or preferred.is_symlink()
+    except OSError:
+        exists_or_link = True
+    if exists_or_link and not _is_usable_dir(preferred):
+        return _fallback_sdk_dir()
+
     if ((preferred / 'emulator' / f'emulator{EXE_SUFFIX}').is_file()
             or (preferred / 'platform-tools' / f'adb{EXE_SUFFIX}').is_file()):
         return preferred
@@ -135,10 +201,12 @@ def choose_install_sdk(preferred):
         return preferred
     if IS_WINDOWS:
         alt_drive = Path('D:/')
-        if alt_drive.is_dir():
+        if _is_usable_dir(alt_drive):
             try:
                 if shutil.disk_usage(alt_drive).free >= MIN_FREE_BYTES_FULL:
-                    return Path('D:/VietDroid-SDK')
+                    candidate = Path('D:/VietDroid-SDK')
+                    if _can_use_or_create_dir(candidate):
+                        return candidate
             except OSError:
                 pass
     return preferred
@@ -230,7 +298,13 @@ def _download_file(pkg, destination, cancel_event, on_progress):
                     raise
             with response:
                 status = getattr(response, 'status', 200)
-                mode = 'ab' if status == 206 and existing > 0 else 'wb'
+                content_range = response.headers.get('Content-Range', '')
+                valid_resume = (
+                    status == 206
+                    and existing > 0
+                    and (not content_range or content_range.lower().startswith(f'bytes {existing}-'))
+                )
+                mode = 'ab' if valid_resume else 'wb'
                 downloaded = existing if mode == 'ab' else 0
                 started = time.monotonic()
                 session_bytes = 0
@@ -391,7 +465,7 @@ def install_android_sdk(sdk_dir, cancel_event, progress_callback, root_mode=Fals
     sdk_dir = choose_install_sdk(sdk_dir)
     needed = missing_packages(sdk_dir, root_mode=root_mode)
     if not needed:
-        (sdk_dir / 'platforms').mkdir(parents=True, exist_ok=True)
+        _ensure_sdk_dir(sdk_dir / 'platforms')
         label = 'Android 14 Root đã sẵn sàng' if root_mode else 'Android 14 đã sẵn sàng'
         progress_callback(label, 'Đã có đủ Android Emulator, Platform-Tools và ảnh hệ điều hành.', 1.0)
         return sdk_dir
@@ -400,8 +474,15 @@ def install_android_sdk(sdk_dir, cancel_event, progress_callback, root_mode=Fals
                       'Đang kết nối máy chủ Google Android SDK…', 0.02)
     resolved = resolve_packages(needed)
 
-    # Check free disk space for download + extraction.
-    sdk_dir.mkdir(parents=True, exist_ok=True)
+    # Ensure target SDK dir is usable (handles WinError 183 / broken junctions / read-only drives).
+    try:
+        sdk_dir = _ensure_sdk_dir(sdk_dir)
+    except OSError:
+        fallback = _fallback_sdk_dir()
+        if fallback == sdk_dir:
+            raise
+        sdk_dir = _ensure_sdk_dir(fallback)
+
     needed_space = sum(pkg.size + pkg.spec.extra_space_bytes for pkg in resolved)
     downloads_dir = sdk_dir / '.vietdroid-downloads'
     existing_parts = sum(
@@ -428,6 +509,7 @@ def install_android_sdk(sdk_dir, cancel_event, progress_callback, root_mode=Fals
         part_path = downloads_dir / (filename + '.part')
         pkg_share = pkg.size / total_weight
         pkg_base = 0.03 + 0.96 * (completed_weight / total_weight)
+        target_dir = sdk_dir / pkg.spec.target_rel
 
         def report_download(done, size, speed_mb):
             pkg_frac = min(done / max(size, 1), 1.0)
@@ -439,17 +521,31 @@ def install_android_sdk(sdk_dir, cancel_event, progress_callback, root_mode=Fals
                 detail = f'{pkg.spec.label}: {_format_mb(done)} / {_format_mb(size)} MB · {speed_mb:.1f} MB/s'
             progress_callback(f'Đang tải Android 14 ({pct}%)', detail, overall)
 
-        _download_file(pkg, part_path, cancel_event, report_download)
-
-        target_dir = sdk_dir / pkg.spec.target_rel
-
         def report_extract(extract_fraction):
             overall = min(pkg_base + 0.96 * pkg_share * (0.75 + 0.25 * extract_fraction), 0.99)
             pct = int(round(overall * 100))
             detail = f'Đang giải nén {pkg.spec.label} ({int(round(extract_fraction * 100))}%)…'
             progress_callback(f'Đang cài Android 14 ({pct}%)', detail, overall)
 
-        _extract_archive(part_path, target_dir, cancel_event, report_extract)
+        for extract_attempt in range(2):
+            _download_file(pkg, part_path, cancel_event, report_download)
+            try:
+                _extract_archive(part_path, target_dir, cancel_event, report_extract)
+                break
+            except (zipfile.BadZipFile, zlib.error, EOFError) as corrupt_err:
+                part_path.unlink(missing_ok=True)
+                if extract_attempt == 0:
+                    progress_callback(
+                        'Đang tải lại gói Android 14',
+                        f'Phát hiện tệp tải về bị lỗi CRC ({pkg.spec.label}), đang tự tải lại sạch…',
+                        pkg_base,
+                    )
+                    continue
+                raise RuntimeError(
+                    f'Tệp {pkg.spec.label} bị hỏng khi giải nén ({corrupt_err}). '
+                    'Đã xóa bản tải lỗi — hãy thử tắt tạm phần mềm diệt virus hoặc đổi mạng rồi bấm cài lại.'
+                ) from corrupt_err
+
         part_path.unlink(missing_ok=True)
         completed_weight += pkg.size
 
