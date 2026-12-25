@@ -8,6 +8,14 @@ VietDroid là trình quản lý máy ảo **Android 14** có sẵn **CH Play** d
 
 ---
 
+## Giao diện Liquid Glass (v1.23.12.12.16.07)
+
+![VietDroid Liquid Glass — Danh sách máy ảo & Cấu hình trực tiếp](docs/vietdroid-liquid-glass.png)
+
+![VietDroid Liquid Glass — Tạo máy ảo mới (100 Điện thoại, 12 Tablet, 6 Android TV, 4 Google TV)](docs/vietdroid-create-machine.png)
+
+---
+
 ## Tính năng nổi bật (v1.23.12.12.16.07)
 
 - **Giao diện Liquid Glass hoàn toàn mới:** Danh sách máy ảo toàn chiều rộng với nút **▶ / ■** khởi động nhanh ngay từng dòng, máy đang chạy sáng nổi bật, bấm vào dòng máy để xổ xuống cấu hình chi tiết & trượt mượt toàn màn hình khi tạo máy mới (hỗ trợ tự fallback sang Tkinter với cờ `--legacy-ui`).
