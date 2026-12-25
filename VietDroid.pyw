@@ -23,7 +23,7 @@ from typing import NamedTuple, Optional
 from uuid import uuid4
 
 from analytics import AppAnalytics
-from android_setup import ANDROID_ABI, EXE_SUFFIX, IS_LINUX, IS_MACOS, IS_WINDOWS, SetupCancelled, install_android_sdk
+from android_setup import ANDROID_ABI, EXE_SUFFIX, IS_LINUX, IS_MACOS, IS_WINDOWS, TV_ABI, SetupCancelled, install_android_sdk
 from boot_model import profile_ramdisk
 from proxy_bridge import LocalSocksBridge, PROXY_MODES, PROXY_MODE_LABELS, parse_proxy, test_proxy
 from radio import RadioProfile, system_with_imei
@@ -37,7 +37,7 @@ else:
 
 
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APP_VERSION = '1.23.12.12.16.06'
+APP_VERSION = '1.23.12.12.16.07'
 APP_COPYRIGHT = '© 2026 Vietdroid.com'
 CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
 if IS_WINDOWS:
@@ -55,6 +55,8 @@ LAUNCH_REQUEST = DATA / 'launch-request.txt'
 AVDS = DATA / 'avd'
 IMAGE = f'system-images/android-34/google_apis_playstore/{ANDROID_ABI}/'
 ROOT_IMAGE = f'system-images/android-34/google_apis/{ANDROID_ABI}/'
+ANDROID_TV_IMAGE = f'system-images/android-34/android-tv/{TV_ABI}/'
+GOOGLE_TV_IMAGE = f'system-images/android-34/google-tv/{TV_ABI}/'
 PORT_LOCK = threading.Lock()
 RESERVED_PORTS = set()
 NO_WINDOW_FLAGS = subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0
@@ -225,6 +227,8 @@ GRAPHICS = {
     'Tương thích (OpenGL)': 'opengl',
     'Kết xuất bằng CPU': 'software',
 }
+STORAGE_OPTIONS = (8, 16, 32, 64)
+DEFAULT_STORAGE_GB = 16
 
 
 class DeviceModel(NamedTuple):
@@ -238,6 +242,7 @@ class DeviceModel(NamedTuple):
     barometer: bool = True
     cpu_cores: int = 8
     cellular_speed: str = 'full'
+    category: str = 'phone'
 
     @property
     def label(self):
@@ -246,6 +251,26 @@ class DeviceModel(NamedTuple):
     @property
     def android_model(self):
         return self.code or self.name
+
+
+DEVICE_CATEGORIES = (
+    ('phone', 'Điện thoại'),
+    ('tablet', 'Tablet'),
+    ('android_tv', 'Android TV'),
+    ('google_tv', 'Google TV'),
+)
+CATEGORY_DEFAULT_MODEL = {
+    'phone': 'pixel_2',
+    'tablet': 'galaxy_tab_s9_ultra',
+    'android_tv': 'android_tv_1080p',
+    'google_tv': 'google_tv_1080p',
+}
+CATEGORY_SHORT_LABELS = {
+    'phone': '',
+    'tablet': 'Tablet',
+    'android_tv': 'Android TV',
+    'google_tv': 'Google TV',
+}
 
 
 class DisplaySettings(NamedTuple):
@@ -380,6 +405,53 @@ DEVICE_MODELS = {
     'nothing_phone_2': DeviceModel('Nothing Phone (2)', 1080, 2412, 6.7, 120, 'A065', 'Nothing', barometer=False),
     'nothing_phone_2a': DeviceModel('Nothing Phone (2a)', 1080, 2412, 6.7, 120, 'A142', 'Nothing', barometer=False),
     'honor_magic6_pro': DeviceModel('HONOR Magic6 Pro', 1280, 2800, 6.8, 120, 'BVL-N49', 'HONOR'),
+    # Tablet (12) — uses shared Android 14 Google Play / Root image (0 MB extra download) with authentic spoofing
+    'pixel_tablet': DeviceModel('Pixel Tablet', 2560, 1600, 10.95, 60, 'Pixel Tablet', 'Google',
+                                barometer=False, category='tablet'),
+    'galaxy_tab_s9': DeviceModel('Galaxy Tab S9', 2560, 1600, 11.0, 120, 'SM-X710', 'samsung',
+                                 barometer=False, category='tablet'),
+    'galaxy_tab_s9_plus': DeviceModel('Galaxy Tab S9+', 2800, 1752, 12.4, 120, 'SM-X810', 'samsung',
+                                      barometer=False, category='tablet'),
+    'galaxy_tab_s9_ultra': DeviceModel('Galaxy Tab S9 Ultra', 2960, 1848, 14.6, 120, 'SM-X910', 'samsung',
+                                       barometer=False, category='tablet'),
+    'galaxy_tab_s10_ultra': DeviceModel('Galaxy Tab S10 Ultra', 2960, 1848, 14.6, 120, 'SM-X920', 'samsung',
+                                        barometer=False, category='tablet'),
+    'galaxy_tab_a9_plus': DeviceModel('Galaxy Tab A9+', 1920, 1200, 11.0, 90, 'SM-X210', 'samsung',
+                                      barometer=False, cellular_speed='lte', category='tablet'),
+    'xiaomi_pad_6': DeviceModel('Xiaomi Pad 6', 2880, 1800, 11.0, 144, '23043RP34G', 'Xiaomi',
+                                barometer=False, category='tablet'),
+    'xiaomi_pad_6s_pro': DeviceModel('Xiaomi Pad 6S Pro', 3048, 2032, 12.4, 144, '24018RPACG', 'Xiaomi',
+                                     barometer=False, category='tablet'),
+    'redmi_pad_pro': DeviceModel('Redmi Pad Pro', 2560, 1600, 12.1, 120, '2405CRPFDG', 'Xiaomi',
+                                 barometer=False, category='tablet'),
+    'oppo_pad_2': DeviceModel('OPPO Pad 2', 2800, 2000, 11.61, 144, 'OPD2203', 'OPPO',
+                              barometer=False, category='tablet'),
+    'oneplus_pad_2': DeviceModel('OnePlus Pad 2', 3000, 2120, 12.1, 144, 'OPD2403', 'OnePlus',
+                                 barometer=False, category='tablet'),
+    'lenovo_tab_p12': DeviceModel('Lenovo Tab P12', 2944, 1840, 12.7, 60, 'TB370FU', 'LENOVO',
+                                  barometer=False, category='tablet'),
+    # Android TV (6) — official Google android-34;android-tv image (auto-downloaded on demand)
+    'android_tv_1080p': DeviceModel('Android TV 1080p', 1920, 1080, 43.0, 60, 'Android TV 1080p', 'Google',
+                                    barometer=False, cpu_cores=4, category='android_tv'),
+    'android_tv_720p': DeviceModel('Android TV 720p', 1280, 720, 32.0, 60, 'Android TV 720p', 'Google',
+                                   barometer=False, cpu_cores=4, category='android_tv'),
+    'android_tv_4k': DeviceModel('Android TV 4K', 3840, 2160, 55.0, 60, 'Android TV 4K', 'Google',
+                                 barometer=False, cpu_cores=6, category='android_tv'),
+    'sony_bravia_x85l': DeviceModel('Sony Bravia 4K TV', 1920, 1080, 55.0, 60, 'KD-55X85L', 'Sony',
+                                    barometer=False, cpu_cores=4, category='android_tv'),
+    'xiaomi_tv_a_pro': DeviceModel('Xiaomi TV A Pro', 1920, 1080, 55.0, 60, 'L55M8-A2VN', 'Xiaomi',
+                                   barometer=False, cpu_cores=4, category='android_tv'),
+    'tcl_p745_tv': DeviceModel('TCL 4K Smart TV', 1920, 1080, 55.0, 60, '55P745', 'TCL',
+                               barometer=False, cpu_cores=4, category='android_tv'),
+    # Google TV (4) — official Google android-34;google-tv image (auto-downloaded on demand)
+    'google_tv_1080p': DeviceModel('Google TV 1080p', 1920, 1080, 43.0, 60, 'Google TV 1080p', 'Google',
+                                   barometer=False, cpu_cores=4, category='google_tv'),
+    'google_tv_720p': DeviceModel('Google TV 720p', 1280, 720, 32.0, 60, 'Google TV 720p', 'Google',
+                                  barometer=False, cpu_cores=4, category='google_tv'),
+    'google_tv_4k': DeviceModel('Google TV 4K', 3840, 2160, 55.0, 60, 'Google TV 4K', 'Google',
+                                barometer=False, cpu_cores=6, category='google_tv'),
+    'chromecast_google_tv': DeviceModel('Chromecast with Google TV', 1920, 1080, 43.0, 60, 'G454V', 'Google',
+                                        barometer=False, cpu_cores=4, category='google_tv'),
 }
 
 
@@ -476,6 +548,12 @@ class Android:
         if self.graphics not in GRAPHICS:
             self.graphics = 'Tự động'
         self.audio = settings.get('audio', PROFILES[self.profile].audio) is True
+        saved_storage = settings.get('storage_gb', DEFAULT_STORAGE_GB)
+        try:
+            saved_storage = int(saved_storage)
+        except (TypeError, ValueError):
+            saved_storage = DEFAULT_STORAGE_GB
+        self.storage_gb = saved_storage if saved_storage in STORAGE_OPTIONS else DEFAULT_STORAGE_GB
         self.root_mode = settings.get('root_mode') is True
         saved_proxy_mode = str(settings.get('proxy_mode', 'none')).strip().lower()
         self.proxy_mode = saved_proxy_mode if saved_proxy_mode in PROXY_MODE_LABELS else 'none'
@@ -511,7 +589,7 @@ class Android:
 
     def settings(self):
         settings = {'index': self.index, 'model': self.model_id, 'report_model': self.report_model, 'profile': self.profile,
-                    'graphics': self.graphics, 'audio': self.audio}
+                    'graphics': self.graphics, 'audio': self.audio, 'storage_gb': self.storage_gb}
         if self.name != f'Máy {self.index}':
             settings['name'] = self.name
         if self.fingerprint_product:
@@ -555,8 +633,61 @@ class Android:
                 directory.rmdir()
             raise
 
+    @property
+    def model(self):
+        return DEVICE_MODELS[self.model_id]
+
+    @property
+    def category(self):
+        return self.model.category
+
+    @property
+    def is_tv(self):
+        return self.category in ('android_tv', 'google_tv')
+
+    @property
+    def is_tablet(self):
+        return self.category == 'tablet'
+
+    @property
+    def image_mode(self):
+        if self.is_tv:
+            return self.category
+        return 'root' if self.root_mode else 'playstore'
+
+    @property
+    def image_abi(self):
+        return TV_ABI if self.is_tv else ANDROID_ABI
+
+    @property
+    def image_cpu_arch(self):
+        if self.image_abi == 'arm64-v8a':
+            return 'arm64'
+        return 'x86' if self.image_abi == 'x86' else 'x86_64'
+
     def display_settings(self, profile):
-        model = DEVICE_MODELS[self.model_id]
+        model = self.model
+        if self.is_tv:
+            if profile.unlimited or profile.width <= 0:
+                width, height = model.width, model.height
+                density = 640 if width >= 3840 else (320 if width >= 1920 else 213)
+            elif profile.width >= 720:
+                width, height, density = 1920, 1080, 320
+            else:
+                width, height, density = 1280, 720, 213
+            return DisplaySettings(width, height, density, min(model.max_refresh_rate, profile.max_refresh_rate))
+        if self.is_tablet:
+            if profile.unlimited or profile.width <= 0:
+                width, height = model.width, model.height
+                raw_density = round(math.hypot(width, height) / model.diagonal)
+            else:
+                width = 1920 if profile.width >= 720 else (1280 if profile.width >= 480 else 1024)
+                height = 2 * round(width * model.height / (2 * model.width))
+                raw_density = round(math.hypot(width, height) / model.diagonal)
+            # Keep smallest-width >= 600dp so Android 14 automatically activates real Tablet UI (taskbar, 2-pane Settings).
+            max_tablet_dpi = max(120, int(min(width, height) * 160 / 600))
+            density = max(120, min(raw_density, profile.max_density, max_tablet_dpi))
+            return DisplaySettings(width, height, density, min(model.max_refresh_rate, profile.max_refresh_rate))
         if profile.unlimited or profile.width <= 0:
             width, height = model.width, model.height
             density = round(math.hypot(width, height) / model.diagonal)
@@ -590,11 +721,103 @@ class Android:
 
     @property
     def image_dir(self):
+        if self.category == 'android_tv':
+            return ANDROID_TV_IMAGE
+        if self.category == 'google_tv':
+            return GOOGLE_TV_IMAGE
         return ROOT_IMAGE if self.root_mode else IMAGE
 
     @property
     def installed(self):
         return all(path.is_file() for path in (self.emulator, self.adb, self.sdk / self.image_dir / 'system.img'))
+
+    @staticmethod
+    def _file_disk_bytes(path):
+        try:
+            if IS_WINDOWS:
+                hi = ctypes.c_ulong(0)
+                lo = ctypes.windll.kernel32.GetCompressedFileSizeW(str(path), ctypes.byref(hi))
+                if lo != 0xFFFFFFFF or ctypes.get_last_error() == 0:
+                    return (hi.value << 32) | lo
+            st = path.stat()
+            if hasattr(st, 'st_blocks'):
+                return st.st_blocks * 512
+            return st.st_size
+        except OSError:
+            return 0
+
+    def disk_usage_bytes(self):
+        if not self.device_dir.is_dir():
+            return 0
+        total = 0
+        try:
+            for root_dir, _dirs, files in os.walk(self.device_dir):
+                root_path = Path(root_dir)
+                for fname in files:
+                    total += self._file_disk_bytes(root_path / fname)
+        except OSError:
+            return 0
+        return total
+
+    def compact_disk(self):
+        if self.running:
+            if self.booted and self.serial:
+                with contextlib.suppress(Exception):
+                    self.run([self.adb, '-s', self.serial, 'shell', 'sm', 'fstrim'], 20)
+            self.stop()
+            deadline = time.monotonic() + 15
+            while self.running and time.monotonic() < deadline:
+                time.sleep(0.25)
+            if self.running:
+                return False, 'Không dừng được máy ảo để thu gọn dung lượng. Hãy dừng máy thủ công rồi thử lại.'
+        qemu_img = self.sdk / 'emulator' / f'qemu-img{EXE_SUFFIX}'
+        if not qemu_img.is_file():
+            return False, 'Không tìm thấy công cụ qemu-img trong thư mục Android SDK.'
+        userdata = self.device_dir / 'userdata-qemu.img.qcow2'
+        if not userdata.is_file():
+            return False, 'Máy ảo này chưa có dữ liệu đĩa ảo để thu gọn.'
+        before_bytes = userdata.stat().st_size
+        tmp_path = self.device_dir / 'userdata-qemu.img.qcow2.compact'
+        bak_path = self.device_dir / 'userdata-qemu.img.qcow2.bak'
+        with contextlib.suppress(OSError):
+            if tmp_path.exists():
+                tmp_path.unlink()
+        code, output = self.run([qemu_img, 'convert', '-O', 'qcow2', str(userdata), str(tmp_path)], 600)
+        if code != 0 or not tmp_path.is_file():
+            with contextlib.suppress(OSError):
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            return False, f'Không thu gọn được đĩa ảo: {output or "lỗi qemu-img convert"}'
+        chk_code, chk_out = self.run([qemu_img, 'check', str(tmp_path)], 120)
+        if chk_code != 0:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+            return False, f'Kiểm tra toàn vẹn sau nén thất bại (dữ liệu gốc vẫn an toàn): {chk_out}'
+        after_bytes = tmp_path.stat().st_size
+        if after_bytes >= before_bytes - (20 * 1024 * 1024):
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+            return True, f'Ổ đĩa máy ảo đã gọn ({before_bytes / (1024 ** 3):.2f} GB) — giữ nguyên toàn bộ dữ liệu.'
+        try:
+            if bak_path.exists():
+                bak_path.unlink()
+            userdata.replace(bak_path)
+            tmp_path.replace(userdata)
+        except OSError as error:
+            with contextlib.suppress(OSError):
+                if not userdata.exists() and bak_path.exists():
+                    bak_path.replace(userdata)
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            return False, f'Không thể thay thế tệp đĩa ảo (dữ liệu gốc vẫn an toàn): {error}'
+        with contextlib.suppress(OSError):
+            if bak_path.exists():
+                bak_path.unlink()
+        saved_mb = (before_bytes - after_bytes) / (1024 ** 2)
+        return True, (
+            f'Đã thu gọn từ {before_bytes / (1024 ** 3):.2f} GB → {after_bytes / (1024 ** 3):.2f} GB '
+            f'(trả về {saved_mb:.0f} MB cho ổ cứng · giữ nguyên app & tài khoản).'
+        )
 
     @property
     def running(self):
@@ -614,8 +837,14 @@ class Android:
 
     def start(self, profile, graphics, audio, cold_boot=False):
         if not self.installed:
-            label = 'Android 14 Root (google_apis)' if self.root_mode else 'Android 14 Google Play'
-            raise RuntimeError(f'Cần Android Emulator, Platform-Tools và {label} ({ANDROID_ABI}).')
+            mode_labels = {
+                'android_tv': 'Android TV 14',
+                'google_tv': 'Google TV 14',
+                'root': 'Android 14 Root (google_apis)',
+                'playstore': 'Android 14 Google Play',
+            }
+            label = mode_labels[self.image_mode]
+            raise RuntimeError(f'Cần Android Emulator, Platform-Tools và {label} ({self.image_abi}).')
         if self.running:
             raise RuntimeError('Android đang chạy.')
         code, output = self.run([self.emulator, '-accel-check'], 10)
@@ -647,13 +876,18 @@ class Android:
                 if model.code:
                     boot_properties['ro.product.brand'] = model.manufacturer
                     boot_properties['ro.product.manufacturer'] = model.manufacturer
+                if self.is_tablet:
+                    boot_properties['ro.build.characteristics'] = 'tablet'
+                elif self.is_tv:
+                    boot_properties['ro.build.characteristics'] = 'tv'
             self.active_fingerprint = None
             if self.build_key:
                 base = dict(line.split('=', 1) for line in (image_root / 'build.prop').read_text(encoding='utf-8').splitlines()
                             if '=' in line and not line.startswith('#'))
-                default_product = 'android_arm64' if ANDROID_ABI == 'arm64-v8a' else 'android_x86_64'
+                abi = self.image_abi
+                default_product = 'android_arm64' if abi == 'arm64-v8a' else ('android_x86' if abi == 'x86' else 'android_x86_64')
                 product = self.fingerprint_product or (self.model_id if self.report_model else default_product)
-                device_tag = 'emu64a' if ANDROID_ABI == 'arm64-v8a' else 'emu64xa'
+                device_tag = 'emu64a' if abi == 'arm64-v8a' else ('emux86' if abi == 'x86' else 'emu64xa')
                 release = base.get('ro.build.version.release')
                 build_id = base.get('ro.build.id')
                 if not release or not build_id:
@@ -662,11 +896,18 @@ class Android:
                 boot_properties['ro.build.fingerprint'] = self.active_fingerprint
             boot_image = None
             if boot_properties:
-                boot_image = profile_ramdisk(image_root / 'ramdisk.img', DATA / 'model-ramdisks', boot_properties)
+                try:
+                    boot_image = profile_ramdisk(image_root / 'ramdisk.img', DATA / 'model-ramdisks', boot_properties)
+                except ValueError:
+                    if self.is_tv:
+                        boot_image = None
+                        self.active_fingerprint = None
+                    else:
+                        raise
             hardware_changed = self.configure(profile, graphics)
             sim_path = None
             radio_disk = None
-            if self.radio:
+            if self.radio and not self.is_tv:
                 sim_path = self.device_dir / 'vietdroid-sim.xml'
                 template = image_root / 'data/misc/modem_simulator/iccprofile_for_sim0.xml'
                 if template.is_file():
@@ -678,7 +919,7 @@ class Android:
                     try:
                         radio_disk = system_with_imei(image_root / 'system.img', cache_dir, self.radio.imei)
                     except ValueError:
-                        if ANDROID_ABI == 'arm64-v8a' or self.root_mode:
+                        if self.image_abi == 'arm64-v8a' or self.root_mode:
                             # ARM64 and google_apis root images use a distinct radio HAL layout.
                             radio_disk = None
                         else:
@@ -820,22 +1061,31 @@ class Android:
             'hw.gpu.mode': 'host' if graphics in ('opengl', 'vulkan') else graphics,
             'hw.lcd.width': display.width, 'hw.lcd.height': display.height,
             'hw.lcd.density': display.density, 'hw.lcd.vsync': display.refresh_rate,
-            'hw.dPad': 'no', 'hw.trackBall': 'no', 'hw.sensors.pressure': 'yes' if model.barometer else 'no',
+            'hw.dPad': 'yes' if self.is_tv else 'no', 'hw.trackBall': 'no',
+            'hw.sensors.pressure': 'yes' if model.barometer else 'no',
         }
-        data_size = '16G' if profile.unlimited else ('8G' if mem_mb >= 4096 else '4G')
+        tag_map = {
+            'android_tv': ('android-tv', 'Android TV'),
+            'google_tv': ('google-tv', 'Google TV'),
+            'root': ('google_apis', 'Google APIs'),
+            'playstore': ('google_apis_playstore', 'Google Play'),
+        }
+        tag_id, tag_display = tag_map[self.image_mode]
+        data_size = f'{self.storage_gb}G'
         config = {
             'AvdId': self.device, 'avd.ini.displayname': f'VietDroid - {self.name}', 'avd.ini.encoding': 'UTF-8',
-            'abi.type': ANDROID_ABI,
-            'tag.id': 'google_apis' if self.root_mode else 'google_apis_playstore',
-            'tag.display': 'Google APIs' if self.root_mode else 'Google Play',
-            'image.sysdir.1': self.image_dir, 'hw.cpu.arch': CPU_ARCH,
-            'hw.gpu.enabled': 'yes', 'hw.gsmModem': 'yes', **hardware,
-            'hw.initialOrientation': 'Portrait', 'hw.keyboard': 'yes', 'hw.mainKeys': 'no',
+            'abi.type': self.image_abi,
+            'tag.id': tag_id,
+            'tag.display': tag_display,
+            'image.sysdir.1': self.image_dir, 'hw.cpu.arch': self.image_cpu_arch,
+            'hw.gpu.enabled': 'yes', 'hw.gsmModem': 'no' if self.is_tv else 'yes', **hardware,
+            'hw.initialOrientation': 'Landscape' if (self.is_tablet or self.is_tv) else 'Portrait',
+            'hw.keyboard': 'yes', 'hw.mainKeys': 'no',
             'hw.device.name': self.model_id, 'hw.device.manufacturer': model.manufacturer,
             'hw.camera.back': 'none', 'hw.camera.front': 'none',
             'disk.dataPartition.size': data_size,
             'showDeviceFrame': 'no', 'skin.dynamic': 'yes',
-            'PlayStore.enabled': 'false' if self.root_mode else 'true',
+            'PlayStore.enabled': 'false' if (self.root_mode and not self.is_tv) else 'true',
         }
         if self.guest_serial:
             config['kernel.parameters'] = f'androidboot.serialno={self.guest_serial}'
@@ -1432,7 +1682,10 @@ class Window:
         self.update_download_cancel = None
         self.update_download_state = None
         self.available_update = None
+        self.update_prompted_version = None
         self.pending_update_installer = None
+        self.create_category = 'phone'
+        self.category_buttons = {}
         self.uninstaller = self.find_uninstaller()
         self.analytics = AppAnalytics(DATA, APP_VERSION)
         self.work = ThreadPoolExecutor(max_workers=12)
@@ -1523,6 +1776,18 @@ class Window:
         style.map('Small.TButton',
                   background=[('disabled', '#1B283B'), ('pressed', '#146FCA'), ('active', '#305579')],
                   foreground=[('disabled', '#6F849E'), ('active', '#FFFFFF')])
+        style.configure('Category.TButton', background='#1B2940', foreground=MUTED, bordercolor='#324760',
+                        lightcolor='#324760', darkcolor='#324760', borderwidth=1, relief='solid',
+                        focusthickness=0, padding=(9, 4), anchor='center', font=self.ui_font(10))
+        style.map('Category.TButton',
+                  background=[('pressed', '#1E4E7E'), ('active', '#253B5B')],
+                  foreground=[('active', '#FFFFFF')])
+        style.configure('CategoryActive.TButton', background='#1579D6', foreground='#FFFFFF', bordercolor='#58BCEB',
+                        lightcolor='#58BCEB', darkcolor='#58BCEB', borderwidth=1, relief='solid',
+                        focusthickness=0, padding=(9, 4), anchor='center', font=self.ui_font(10, True))
+        style.map('CategoryActive.TButton',
+                  background=[('pressed', '#146FCA'), ('active', '#2291EB')],
+                  foreground=[('active', '#FFFFFF')])
         style.configure('Machine.Treeview', rowheight=round(43 * self.dpi / 96), borderwidth=0,
                         background='#17263C', fieldbackground='#17263C', foreground=TEXT, padding=0)
         style.layout('Machine.Treeview', [('Treeview.treearea', {'sticky': 'nswe'})])
@@ -1746,6 +2011,18 @@ class Window:
         self.delete_code.trace_add('write', self.refresh_delete_confirmation)
 
         self.create_panel = tk.Frame(machines, bg=CARD)
+        category_row = tk.Frame(self.create_panel, bg=CARD)
+        category_row.pack(side='top', fill='x', pady=(0, 6))
+        self.label(category_row, 'Loại máy', 10, MUTED).pack(side='left', padx=(0, 7))
+        for cat_key, cat_label in DEVICE_CATEGORIES:
+            btn = ttk.Button(
+                category_row, text=cat_label,
+                style='CategoryActive.TButton' if cat_key == self.create_category else 'Category.TButton',
+                command=lambda key=cat_key: self.select_create_category(key),
+                cursor='hand2',
+            )
+            btn.pack(side='left', padx=(0, 5))
+            self.category_buttons[cat_key] = btn
         search_row = tk.Frame(self.create_panel, bg=CARD)
         search_row.pack(side='top', fill='x', pady=(0, 6))
         self.label(search_row, 'Tìm mẫu', 10, MUTED).pack(side='left', padx=(0, 7))
@@ -2049,6 +2326,9 @@ class Window:
         model = DEVICE_MODELS[machine.model_id].name
         if not machine.report_model:
             model = f'Màn hình {model}'
+        badge = CATEGORY_SHORT_LABELS.get(machine.category, '')
+        if badge and badge.casefold() not in model.casefold():
+            model = f'{model} · {badge}'
         if machine.running:
             return f'● Đang chạy · {model}'
         return model
@@ -2224,6 +2504,18 @@ class Window:
             self.specs.configure(text='')
         self.refresh()
 
+    def select_create_category(self, category):
+        self.create_category = category
+        for cat_key, btn in self.category_buttons.items():
+            btn.configure(style='CategoryActive.TButton' if cat_key == category else 'Category.TButton')
+        self.model_search.set('')
+        self.filter_models()
+        target = CATEGORY_DEFAULT_MODEL.get(category, DEFAULT_MODEL)
+        if self.model_selector.exists(target):
+            self.model_selector.selection_set(target)
+            self.model_selector.focus(target)
+            self.model_selector.see(target)
+
     def show_create_panel(self):
         if not self.can_switch():
             return
@@ -2234,30 +2526,30 @@ class Window:
             self.machine_table.pack_forget()
             default = default_new_avds_dir()
             self.create_location.set(str(default))
-            self.model_search.set('')
+            self.select_create_category('phone')
             self.create_panel.pack(fill='both', expand=True)
-            self.model_selector.selection_set(DEFAULT_MODEL)
-            self.model_selector.focus(DEFAULT_MODEL)
-            self.model_selector.see(DEFAULT_MODEL)
             self.refresh()
         self.model_search_entry.focus_set()
 
     def filter_models(self, *_args):
         query = self.model_search.get().strip().casefold()
+        category = self.create_category
         current = self.model_selector.selection()
-        selected_id = current[0] if current else DEFAULT_MODEL
+        default_for_cat = CATEGORY_DEFAULT_MODEL.get(category, DEFAULT_MODEL)
+        selected_id = current[0] if current else default_for_cat
         self.model_selector.delete(*self.model_selector.get_children())
+        category_models = {mid: m for mid, m in DEVICE_MODELS.items() if m.category == category}
         matched = []
-        for model_id, model in DEVICE_MODELS.items():
+        for model_id, model in category_models.items():
             haystack = f'{model.label} {model.manufacturer} {model_id}'.casefold()
             if not query or query in haystack:
                 self.model_selector.insert('', 'end', iid=model_id, text=model.label)
                 matched.append(model_id)
-        total = len(DEVICE_MODELS)
+        total = len(category_models)
         count_text = f'{len(matched)}/{total} mẫu' if query else f'{total} mẫu'
         self.model_count_label.configure(text=count_text)
         if matched:
-            target = selected_id if selected_id in matched else matched[0]
+            target = selected_id if selected_id in matched else (default_for_cat if default_for_cat in matched else matched[0])
             self.model_selector.selection_set(target)
             self.model_selector.focus(target)
             self.model_selector.see(target)
@@ -2558,7 +2850,13 @@ class Window:
         elif sdk_installing and self.sdk_install_state is not None:
             title, message, progress_fraction = self.sdk_install_state
         elif machine and not installed and not machine.busy and not running:
-            if machine.root_mode:
+            if machine.image_mode == 'android_tv':
+                title = 'Chưa cài gói Android TV 14'
+                message = 'Bấm Cài Android TV để tự động tải ảnh Android TV 14 chính chủ từ Google.'
+            elif machine.image_mode == 'google_tv':
+                title = 'Chưa cài gói Google TV 14'
+                message = 'Bấm Cài Google TV để tự động tải ảnh Google TV 14 chính chủ từ Google.'
+            elif machine.root_mode:
                 title = 'Chưa cài gói Android 14 Root'
                 message = 'Bấm Cài gói Root để tự động tải ảnh Android 14 Google APIs (~1.5 GB, có sẵn adb root & su).'
             else:
@@ -2589,7 +2887,14 @@ class Window:
         if str(self.selector.cget('selectmode')) != selectmode:
             self.selector.configure(selectmode=selectmode)
         if sdk_installing or (machine and not installed):
-            start_text = 'Cài gói Root' if (machine and machine.root_mode) else 'Cài Android 14'
+            if machine and machine.image_mode == 'android_tv':
+                start_text = 'Cài Android TV'
+            elif machine and machine.image_mode == 'google_tv':
+                start_text = 'Cài Google TV'
+            elif machine and machine.root_mode:
+                start_text = 'Cài gói Root'
+            else:
+                start_text = 'Cài Android 14'
         else:
             start_text = 'Khởi động'
         if self.start_button.cget('text') != start_text:
@@ -2605,7 +2910,7 @@ class Window:
         if self.play_button.cget('text') != play_text:
             self.play_button.configure(text=play_text)
         for button, active in (
-            (self.audio, editable), (self.root_check, editable),
+            (self.audio, editable), (self.root_check, editable and machine and not machine.is_tv),
             (self.proxy_test_button, proxy_active and self.proxy_test_job is None),
             (self.sdk_button, can_change_sdk), (self.new_button, can_switch_machine),
             (self.confirm_create, self.creating_machine and can_switch_machine),
@@ -2664,7 +2969,7 @@ class Window:
                 or self.sdk_install_job is not None or self.update_download_job is not None):
             return
         if not machine.installed:
-            self.start_sdk_setup(root_mode=machine.root_mode)
+            self.start_sdk_setup(root_mode=machine.root_mode, image_mode=machine.image_mode)
             return
         self.clear_notice()
         previous_radio = machine.radio
@@ -2770,28 +3075,42 @@ class Window:
             elif time.monotonic() - machine.started > 120:
                 machine.status = ('Đang chờ Android', 'Thử đổi Đồ họa sang OpenGL/CPU hoặc chọn Siêu nhẹ. Xem Nhật ký máy.')
 
-    def start_sdk_setup(self, automatic=False, root_mode=False):
+    def start_sdk_setup(self, automatic=False, root_mode=False, image_mode=None):
         if self.sdk_install_job is not None or self.closing:
             return
-        probe_settings = {'root_mode': True} if root_mode else None
-        if Android(self.sdk, settings=probe_settings).installed:
-            return
+        mode = image_mode or ('root' if root_mode else 'playstore')
+        if mode in ('android_tv', 'google_tv'):
+            probe_model = CATEGORY_DEFAULT_MODEL[mode]
+            if Android(self.sdk, settings={'model': probe_model}).installed:
+                return
+        else:
+            probe_settings = {'root_mode': True} if mode == 'root' else None
+            if Android(self.sdk, settings=probe_settings).installed:
+                return
         self.clear_notice()
         cancel = threading.Event()
         self.sdk_install_cancel = cancel
-        pkg_title = 'Android 14 Root' if root_mode else 'Android 14'
+        mode_titles = {
+            'android_tv': 'Android TV 14',
+            'google_tv': 'Google TV 14',
+            'root': 'Android 14 Root',
+            'playstore': 'Android 14',
+        }
+        pkg_title = mode_titles[mode]
         self.sdk_install_state = (f'Đang chuẩn bị cài {pkg_title}', 'Đang kết nối máy chủ Google Android SDK…', 0.02)
 
         def on_progress(title, detail, fraction):
             self.sdk_install_state = (title, detail, fraction)
 
-        future = self.work.submit(install_android_sdk, self.sdk, cancel, on_progress, root_mode)
+        future = self.work.submit(install_android_sdk, self.sdk, cancel, on_progress, mode == 'root', mode)
         self.sdk_install_job = future
-        self.analytics.track('android_setup_start', automatic=automatic, root_mode=root_mode)
+        self.analytics.track('android_setup_start', automatic=automatic, root_mode=(mode == 'root'), image_mode=mode)
         if automatic:
             self.notice.configure(text='Máy chưa có Android 14. VietDroid đang tự động tải và cài đặt (~2 GB)…')
-        elif root_mode:
+        elif mode == 'root':
             self.notice.configure(text='Đang tải gói Android 14 Root (Google APIs ~1.5 GB) từ máy chủ Google…')
+        elif mode in ('android_tv', 'google_tv'):
+            self.notice.configure(text=f'Đang tải gói {pkg_title} chính chủ từ máy chủ Google…')
         self.refresh()
 
         def poll_setup():
@@ -2886,8 +3205,18 @@ class Window:
                 if release is not None:
                     self.available_update = release
                     self.notice.configure(text=f'Đã có VietDroid {release.version}. Bấm Cập nhật ở thanh bên trái để nâng cấp.')
-                    if not silent:
-                        self.prompt_install_update(release)
+                    should_popup = (
+                        not silent
+                        or (
+                            self.update_prompted_version != release.version
+                            and not self.closing
+                            and self.sdk_install_job is None
+                            and not any(machine.busy for machine in self.machines)
+                        )
+                    )
+                    if should_popup:
+                        self.update_prompted_version = release.version
+                        self.root.after(120, lambda r=release: self.prompt_install_update(r))
                 elif not silent:
                     self.notice.configure(text=f'Bạn đang dùng phiên bản mới nhất (v{APP_VERSION}).')
             self.refresh()
@@ -3151,6 +3480,9 @@ def _run_self_test():
         'ram_mb': host_memory_mb(),
         'recommended_profile': recommended_profile(),
         'model_count': len(DEVICE_MODELS),
+        'phone_count': sum(1 for m in DEVICE_MODELS.values() if m.category == 'phone'),
+        'tablet_count': sum(1 for m in DEVICE_MODELS.values() if m.category == 'tablet'),
+        'tv_count': sum(1 for m in DEVICE_MODELS.values() if m.category in ('android_tv', 'google_tv')),
         'data_dir': str(DATA),
     }
     print(json.dumps(info, ensure_ascii=False))
@@ -3182,23 +3514,42 @@ if __name__ == '__main__':
                 with contextlib.suppress(OSError):
                     subprocess.Popen(['osascript', '-e', 'tell application "VietDroid" to activate'])
         else:
-            root = tk.Tk()
-            root.withdraw()
             if IS_WINDOWS and getattr(sys, 'frozen', False):
                 # External Android SDK tools need the normal Windows DLL search path.
                 ctypes.windll.kernel32.SetDllDirectoryW(None)
-            app = Window(root)
-            app.show_centered()
-            app.analytics.track(
-                'app_open',
-                weak_host=is_weak_host(),
-                machine_count=len(app.machines),
-                sdk_installed=Android(app.sdk).installed,
-                installed_build=app.uninstaller is not None,
-            )
-            if auto_setup and not Android(app.sdk).installed:
-                root.after(300, lambda: app.start_sdk_setup(automatic=True))
-            elif requested is not None:
-                root.after_idle(lambda: app.open_requested(requested))
-            root.after(2200, lambda: app.check_updates(silent=True))
-            root.mainloop()
+            use_liquid = '--legacy-ui' not in sys.argv[1:]
+            launched_liquid = False
+            if use_liquid:
+                try:
+                    import liquid_glass_ui
+                    liquid_glass_ui.run_liquid_glass_app(
+                        sys.modules[__name__],
+                        requested=requested,
+                        auto_setup=auto_setup,
+                    )
+                    launched_liquid = True
+                except Exception:
+                    import traceback
+                    with contextlib.suppress(OSError):
+                        log_dir = DATA / 'logs'
+                        log_dir.mkdir(parents=True, exist_ok=True)
+                        (log_dir / 'liquid-ui-error.log').write_text(traceback.format_exc(), encoding='utf-8')
+                    launched_liquid = False
+            if not launched_liquid:
+                root = tk.Tk()
+                root.withdraw()
+                app = Window(root)
+                app.show_centered()
+                app.analytics.track(
+                    'app_open',
+                    weak_host=is_weak_host(),
+                    machine_count=len(app.machines),
+                    sdk_installed=Android(app.sdk).installed,
+                    installed_build=app.uninstaller is not None,
+                )
+                if auto_setup and not Android(app.sdk).installed:
+                    root.after(300, lambda: app.start_sdk_setup(automatic=True))
+                elif requested is not None:
+                    root.after_idle(lambda: app.open_requested(requested))
+                root.after(2200, lambda: app.check_updates(silent=True))
+                root.mainloop()

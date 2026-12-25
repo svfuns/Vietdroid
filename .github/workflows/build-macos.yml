@@ -13,6 +13,8 @@ on:
       - production
     paths:
       - 'VietDroid.pyw'
+      - 'liquid_glass_ui.py'
+      - 'VietDroid.png'
       - 'android_setup.py'
       - 'boot_model.py'
       - 'proxy_bridge.py'
@@ -53,11 +55,11 @@ jobs:
           "${PY_BIN}" -c "import tkinter, sys, platform; print(sys.version, platform.machine(), 'Tk', tkinter.TkVersion)"
           "${PY_BIN}" -m venv .venv-macos
           echo "VENV_PY=${PWD}/.venv-macos/bin/python" >> "$GITHUB_ENV"
-          "${PWD}/.venv-macos/bin/python" -m pip install --upgrade pip pyinstaller certifi
+          "${PWD}/.venv-macos/bin/python" -m pip install --upgrade pip pyinstaller certifi pywebview pyobjc-framework-Cocoa pyobjc-framework-WebKit
 
-      - name: Verify Android SDK manifest resolution for macOS
+      - name: Verify Liquid Glass UI bridge & Android SDK manifest on macOS
         run: |
-          "${VENV_PY}" -c "import android_setup; pkgs = android_setup.resolve_packages(android_setup.REQUIRED_PACKAGES); print([(p.spec.package_id, p.version, p.url) for p in pkgs])"
+          "${VENV_PY}" -c "import webview, liquid_glass_ui, android_setup; pkgs = android_setup.resolve_packages(android_setup.REQUIRED_PACKAGES); print('MACOS_BRIDGE_OK', len(pkgs), 'pkgs')"
 
       - name: Build VietDroid.app and .dmg (${{ matrix.label }})
         env:
@@ -86,18 +88,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Python 3 + Tk + PyInstaller
+      - name: Install Python 3 + Tk + WebKit2GTK + PyInstaller
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-tk python3-venv binutils
-          python3 -c "import tkinter, sys, platform; print(sys.version, platform.machine(), 'Tk', tkinter.TkVersion)"
-          python3 -m venv .venv-linux
+          sudo apt-get install -y python3-tk python3-venv python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.0 xvfb x11-utils imagemagick binutils
+          python3 -c "import tkinter, gi, sys, platform; print(sys.version, platform.machine(), 'Tk', tkinter.TkVersion)"
+          python3 -m venv --system-site-packages .venv-linux
           echo "VENV_PY=${PWD}/.venv-linux/bin/python" >> "$GITHUB_ENV"
-          "${PWD}/.venv-linux/bin/python" -m pip install --upgrade pip pyinstaller certifi
+          "${PWD}/.venv-linux/bin/python" -m pip install --upgrade pip pyinstaller certifi pywebview
 
-      - name: Verify Android SDK manifest resolution for Linux
+      - name: Verify Liquid Glass UI bridge & Android SDK manifest on Linux
         run: |
-          "${VENV_PY}" -c "import android_setup; pkgs = android_setup.resolve_packages(android_setup.REQUIRED_PACKAGES); print([(p.spec.package_id, p.version, p.url) for p in pkgs])"
+          "${VENV_PY}" -c "import webview, gi, liquid_glass_ui, android_setup; pkgs = android_setup.resolve_packages(android_setup.REQUIRED_PACKAGES); print('LINUX_BRIDGE_OK', len(pkgs), 'pkgs')"
 
       - name: Build VietDroid Linux (.tar.gz + .deb)
         env:
@@ -106,6 +108,25 @@ jobs:
           sed -i 's/\r$//' installer/build-linux.sh
           chmod +x installer/build-linux.sh
           ./installer/build-linux.sh "${{ inputs.version }}"
+
+      - name: Smoke-test Liquid Glass GUI on Xvfb (Linux)
+        run: |
+          mkdir -p /tmp/vd-linux-test
+          HOME=/tmp/vd-linux-test xvfb-run -a -s "-screen 0 1280x820x24" bash -c '
+            ./.linux-build/dist/VietDroid/VietDroid &
+            PID=$!
+            sleep 5
+            import -window root dist-linux/linux-liquid-glass-preview.png || true
+            kill -TERM "$PID" 2>/dev/null || true
+            wait "$PID" 2>/dev/null || true
+          '
+          if [ -f /tmp/vd-linux-test/.local/share/VietDroid/logs/liquid-ui-error.log ]; then
+            echo "LIQUID_UI_ERROR:"
+            cat /tmp/vd-linux-test/.local/share/VietDroid/logs/liquid-ui-error.log
+            exit 1
+          else
+            echo "LINUX_LIQUID_GLASS_GUI_OK (no fallback error log)"
+          fi
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
@@ -117,5 +138,6 @@ jobs:
             dist-linux/VietDroid-Linux-x64-*.deb
             dist-linux/VietDroid-Linux-x64.deb
             dist-linux/release-linux_x64.json
+            dist-linux/linux-liquid-glass-preview.png
           if-no-files-found: error
           retention-days: 30

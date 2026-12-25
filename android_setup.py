@@ -31,11 +31,14 @@ IS_LINUX = sys.platform.startswith('linux')
 HOST_OS = 'macosx' if IS_MACOS else ('linux' if IS_LINUX else 'windows')
 HOST_ARCH = 'aarch64' if (IS_MACOS and platform.machine().lower() in ('arm64', 'aarch64')) else 'x64'
 ANDROID_ABI = 'arm64-v8a' if HOST_ARCH == 'aarch64' else 'x86_64'
+TV_ABI = 'arm64-v8a' if HOST_ARCH == 'aarch64' else 'x86'
 EXE_SUFFIX = '.exe' if IS_WINDOWS else ''
 
 REPOSITORY_XML = 'https://dl.google.com/android/repository/repository2-3.xml'
 PLAYSTORE_SYSIMG_XML = 'https://dl.google.com/android/repository/sys-img/google_apis_playstore/sys-img2-3.xml'
 GOOGLE_APIS_SYSIMG_XML = 'https://dl.google.com/android/repository/sys-img/google_apis/sys-img2-3.xml'
+ANDROID_TV_SYSIMG_XML = 'https://dl.google.com/android/repository/sys-img/android-tv/sys-img2-3.xml'
+GOOGLE_TV_SYSIMG_XML = 'https://dl.google.com/android/repository/sys-img/google-tv/sys-img2-3.xml'
 USER_AGENT = 'VietDroid/1.0'
 MIN_FREE_BYTES_FULL = 6 * 1024 * 1024 * 1024  # 6 GiB needed to download + extract Android 14 image safely
 
@@ -90,8 +93,40 @@ ROOT_IMAGE_PACKAGE = PackageSpec(
     4600 * 1024 * 1024,
 )
 
+ANDROID_TV_IMAGE_PACKAGE = PackageSpec(
+    f'system-images;android-34;android-tv;{TV_ABI}',
+    f'Ảnh Android TV 14 ({TV_ABI})',
+    ANDROID_TV_SYSIMG_XML,
+    f'system-images/android-34/android-tv/{TV_ABI}',
+    f'system-images/android-34/android-tv/{TV_ABI}/system.img',
+    3600 * 1024 * 1024,
+)
+
+GOOGLE_TV_IMAGE_PACKAGE = PackageSpec(
+    f'system-images;android-34;google-tv;{TV_ABI}',
+    f'Ảnh Google TV 14 ({TV_ABI})',
+    GOOGLE_TV_SYSIMG_XML,
+    f'system-images/android-34/google-tv/{TV_ABI}',
+    f'system-images/android-34/google-tv/{TV_ABI}/system.img',
+    3600 * 1024 * 1024,
+)
+
 REQUIRED_PACKAGES = (*CORE_PACKAGES, PLAYSTORE_IMAGE_PACKAGE)
 ROOT_REQUIRED_PACKAGES = (*CORE_PACKAGES, ROOT_IMAGE_PACKAGE)
+ANDROID_TV_REQUIRED_PACKAGES = (*CORE_PACKAGES, ANDROID_TV_IMAGE_PACKAGE)
+GOOGLE_TV_REQUIRED_PACKAGES = (*CORE_PACKAGES, GOOGLE_TV_IMAGE_PACKAGE)
+IMAGE_MODE_PACKAGES = {
+    'playstore': REQUIRED_PACKAGES,
+    'root': ROOT_REQUIRED_PACKAGES,
+    'android_tv': ANDROID_TV_REQUIRED_PACKAGES,
+    'google_tv': GOOGLE_TV_REQUIRED_PACKAGES,
+}
+IMAGE_MODE_LABELS = {
+    'playstore': 'Android 14',
+    'root': 'Android 14 Root',
+    'android_tv': 'Android TV 14',
+    'google_tv': 'Google TV 14',
+}
 
 
 class ResolvedPackage(NamedTuple):
@@ -116,9 +151,10 @@ def _format_mb(byte_count):
     return f'{byte_count / (1024 * 1024):,.0f}'.replace(',', '.')
 
 
-def missing_packages(sdk_dir, root_mode=False):
+def missing_packages(sdk_dir, root_mode=False, image_mode=None):
     root = Path(sdk_dir)
-    specs = ROOT_REQUIRED_PACKAGES if root_mode else REQUIRED_PACKAGES
+    mode = image_mode or ('root' if root_mode else 'playstore')
+    specs = IMAGE_MODE_PACKAGES.get(mode, REQUIRED_PACKAGES)
     return [spec for spec in specs if not (root / spec.check_rel).is_file()]
 
 
@@ -461,16 +497,17 @@ def _extract_archive(archive_path, target_dir, cancel_event, on_progress):
         raise
 
 
-def install_android_sdk(sdk_dir, cancel_event, progress_callback, root_mode=False):
+def install_android_sdk(sdk_dir, cancel_event, progress_callback, root_mode=False, image_mode=None):
+    mode = image_mode or ('root' if root_mode else 'playstore')
+    mode_label = IMAGE_MODE_LABELS.get(mode, 'Android 14')
     sdk_dir = choose_install_sdk(sdk_dir)
-    needed = missing_packages(sdk_dir, root_mode=root_mode)
+    needed = missing_packages(sdk_dir, root_mode=root_mode, image_mode=mode)
     if not needed:
         _ensure_sdk_dir(sdk_dir / 'platforms')
-        label = 'Android 14 Root đã sẵn sàng' if root_mode else 'Android 14 đã sẵn sàng'
-        progress_callback(label, 'Đã có đủ Android Emulator, Platform-Tools và ảnh hệ điều hành.', 1.0)
+        progress_callback(f'{mode_label} đã sẵn sàng', 'Đã có đủ Android Emulator, Platform-Tools và ảnh hệ điều hành.', 1.0)
         return sdk_dir
 
-    progress_callback('Đang kiểm tra gói Android 14 Root' if root_mode else 'Đang kiểm tra gói Android 14',
+    progress_callback(f'Đang kiểm tra gói {mode_label}',
                       'Đang kết nối máy chủ Google Android SDK…', 0.02)
     resolved = resolve_packages(needed)
 

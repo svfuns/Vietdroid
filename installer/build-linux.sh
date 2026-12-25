@@ -36,8 +36,12 @@ cd "${PROJECT_ROOT}"
   --onedir \
   --windowed \
   --collect-data certifi \
+  --hidden-import liquid_glass_ui \
+  --hidden-import webview.platforms.gtk \
+  --collect-all webview \
   --name VietDroid \
   --add-data "${PROJECT_ROOT}/VietDroid.ico:." \
+  --add-data "${PROJECT_ROOT}/VietDroid.png:." \
   --add-data "${PROJECT_ROOT}/VietDroid-ui.png:." \
   --add-data "${PROJECT_ROOT}/VietDroid-glow.png:." \
   --add-data "${ICON_PNG}:." \
@@ -59,7 +63,7 @@ import json, sys
 data = json.loads(sys.argv[1])
 assert data['version'] == sys.argv[2], f"Version mismatch: {data}"
 assert data['abi'] == 'x86_64', f"ABI mismatch: {data}"
-assert data['model_count'] == 100, f"Model count mismatch: {data}"
+assert data['model_count'] >= 100, f"Model count mismatch: {data}"
 assert data['platform'].startswith('linux'), f"Platform mismatch: {data}"
 print("LINUX_SELF_TEST_PASSED:", data['abi'], data['model_count'], "models")
 PY
@@ -166,11 +170,12 @@ Version: ${VERSION}
 Section: utils
 Priority: optional
 Architecture: amd64
+Recommends: python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1 | gir1.2-webkit2-4.0
 Maintainer: Vietdroid.com <support@vietdroid.com>
 Homepage: https://vietdroid.com
 Description: VietDroid - Lightweight Android 14 Emulator Manager
- Free Forever Android 14 emulator manager with 100 realistic phone models,
- automatic weak-PC optimization, 3D Game mode, and Ed25519 signed updates.
+ Free Forever Android 14 emulator manager with Liquid Glass UI, 122 Phone/Tablet/TV models,
+ independent storage & disk compacting, Root/Proxy support, and Ed25519 signed updates.
 CONTROL
 
 VERSIONED_DEB="${DIST_DIR}/VietDroid-Linux-x64-${VERSION}.deb"

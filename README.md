@@ -8,10 +8,12 @@ VietDroid là trình quản lý máy ảo **Android 14** có sẵn **CH Play** d
 
 ---
 
-## Tính năng nổi bật (v1.23.12.12.16.06)
+## Tính năng nổi bật (v1.23.12.12.16.07)
 
+- **Giao diện Liquid Glass hoàn toàn mới:** Danh sách máy ảo toàn chiều rộng với nút **▶ / ■** khởi động nhanh ngay từng dòng, máy đang chạy sáng nổi bật, bấm vào dòng máy để xổ xuống cấu hình chi tiết & trượt mượt toàn màn hình khi tạo máy mới (hỗ trợ tự fallback sang Tkinter với cờ `--legacy-ui`).
 - **Đầy đủ 4 nền tảng:** Windows 10/11 (64-bit), macOS Apple Silicon (M1–M4 native ARM64), macOS Intel (x86_64) và Linux x64 (`.deb` / `.tar.gz`).
-- **100 mẫu điện thoại Android thật** (Google Pixel, Samsung Galaxy, Xiaomi, OPPO, vivo, OnePlus, realme, Sony, ASUS, HONOR...) với tài khoản, dữ liệu và thông số tách biệt từng máy.
+- **122 dòng thiết bị Android thật:** **100 Điện thoại** + **12 Tablet** (giao diện máy tính bảng ngang, 0 MB tải thêm) + **6 Android TV** + **4 Google TV** (hỗ trợ điều khiển D-Pad) với model, hãng, serial & fingerprint tách biệt từng máy.
+- **Ổ cứng máy ảo độc lập (`8 / 16 / 32 / 64 GB`) & Thu gọn dung lượng 1 chạm:** Tách riêng bộ nhớ trong khỏi RAM; bấm **Thu gọn dung lượng (`qemu-img`)** để trả dung lượng app đã gỡ về ổ cứng máy tính mà giữ nguyên 100% ứng dụng còn lại, tài khoản và thông số máy.
 - **Chạy nhiều máy ảo song song** cùng lúc, kéo giãn & ghi nhớ kích thước cửa sổ tự do.
 - **4 chế độ hiệu năng linh hoạt:**
   - **Siêu nhẹ:** 2 nhân CPU · 2 GB RAM · Mở nhanh (tự chọn mặc định cho máy cấu hình thấp ≤ 8 GB RAM).
@@ -20,8 +22,7 @@ VietDroid là trình quản lý máy ảo **Android 14** có sẵn **CH Play** d
   - **Tối đa:** Khai thác tối đa nhân CPU, RAM (tối đa 75% máy), độ phân giải gốc & GPU.
 - **Bật Root riêng từng máy (`adb root / su`)** bằng ảnh Android 14 chính chủ từ Google.
 - **Proxy riêng từng máy:** Hỗ trợ **HTTP / HTTPS** và **SOCKS5** (có xác thực user/pass, cầu nối nội bộ riêng từng máy) kèm nút **Test IP** kiểm tra trực tiếp.
-- **Cải tiến độ ổn định v06:** Tự động tạo `~/.android`, tự xóa & tải lại sạch khi gặp lỗi `Bad CRC-32`, tự nhận SDK sẵn có / tránh `WinError 183`, tắt Vulkan mặc định trên `GPU của máy` để tránh đơ game & trắng màn hình WebView (thêm mục `GPU của máy (Vulkan)` riêng), kiểm tra quyền ghi ổ `D:` và tối ưu hiển thị nút ở DPI cao.
-- **Tự động tải Android 14 chính chủ** và **cập nhật tự động có xác thực chữ ký số Ed25519**.
+- **Tự động tải Android 14 chính chủ** và **cập nhật tự động có xác thực chữ ký số Ed25519** (tự hiện thông báo khi mở lại app nếu có bản mới).
 
 ---
 

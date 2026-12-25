@@ -96,7 +96,12 @@ try {
         --name VietDroid `
         --icon (Join-Path $ProjectRoot 'VietDroid.ico') `
         --version-file $VersionFile `
+        --hidden-import liquid_glass_ui `
+        --collect-all webview `
+        --collect-all clr_loader `
+        --collect-all pythonnet `
         --add-data "$(Join-Path $ProjectRoot 'VietDroid.ico');." `
+        --add-data "$(Join-Path $ProjectRoot 'VietDroid.png');." `
         --add-data "$(Join-Path $ProjectRoot 'VietDroid-ui.png');." `
         --add-data "$(Join-Path $ProjectRoot 'VietDroid-glow.png');." `
         --add-data "$(Join-Path $ProjectRoot 'README.md');." `

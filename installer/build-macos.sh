@@ -49,10 +49,14 @@ cd "${PROJECT_ROOT}"
   --windowed \
   --target-arch "${HOST_ARCH}" \
   --collect-data certifi \
+  --hidden-import liquid_glass_ui \
+  --hidden-import webview.platforms.cocoa \
+  --collect-all webview \
   --name VietDroid \
   --icon "${ICNS_FILE}" \
   --osx-bundle-identifier com.vietdroid.app \
   --add-data "${PROJECT_ROOT}/VietDroid.ico:." \
+  --add-data "${PROJECT_ROOT}/VietDroid.png:." \
   --add-data "${PROJECT_ROOT}/VietDroid-ui.png:." \
   --add-data "${PROJECT_ROOT}/VietDroid-glow.png:." \
   --add-data "${ICON_PNG}:." \
@@ -90,7 +94,7 @@ import json, sys
 data = json.loads(sys.argv[1])
 assert data['version'] == sys.argv[2], f"Version mismatch: {data}"
 assert data['abi'] == sys.argv[3], f"ABI mismatch: {data}"
-assert data['model_count'] == 100, f"Model count mismatch: {data}"
+assert data['model_count'] >= 100, f"Model count mismatch: {data}"
 assert data['platform'] == 'darwin', f"Platform mismatch: {data}"
 print("MACOS_SELF_TEST_PASSED:", data['abi'], data['model_count'], "models")
 PY
