@@ -24,7 +24,7 @@ echo "Architecture : ${HOST_ARCH}"
 rm -rf "${BUILD_DIR}"
 mkdir -p "${BUILD_DIR}" "${DIST_DIR}"
 
-ICON_SRC="${PROJECT_ROOT}/website/assets/icon-512.png"
+ICON_SRC="${PROJECT_ROOT}/VietDroid.png"
 ICON_PNG="${BUILD_DIR}/VietDroid-icon.png"
 cp "${ICON_SRC}" "${ICON_PNG}"
 
@@ -143,10 +143,10 @@ mkdir -p \
   "${DEB_ROOT}/opt/vietdroid" \
   "${DEB_ROOT}/usr/bin" \
   "${DEB_ROOT}/usr/share/applications" \
-  "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps"
+  "${DEB_ROOT}/usr/share/icons/hicolor/256x256/apps"
 
 cp -a "${APP_DIR}/." "${DEB_ROOT}/opt/vietdroid/"
-cp "${ICON_PNG}" "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps/vietdroid.png"
+cp "${ICON_PNG}" "${DEB_ROOT}/usr/share/icons/hicolor/256x256/apps/vietdroid.png"
 ln -s /opt/vietdroid/VietDroid "${DEB_ROOT}/usr/bin/vietdroid"
 
 cat > "${DEB_ROOT}/usr/share/applications/vietdroid.desktop" <<'DESKTOP'
