@@ -729,6 +729,7 @@ HTML_TEMPLATE = r'''<!doctype html>
           <span id="btnSlideIcon" style="font-size:15px;line-height:1;">+</span>
           <span id="btnSlideLabel">Tạo máy mới</span>
         </button>
+        <button id="btnImportBackup" class="glass-pill" style="color:#a7f3d0;border-color:rgba(52,211,153,0.38);" title="Khôi phục máy ảo từ tệp sao lưu .vdbak (giữ nguyên app, tài khoản &amp; IMEI)">📥 Nhập máy</button>
         <button id="btnPickSdk" class="glass-pill" title="Chọn thư mục Android SDK">SDK</button>
         <button id="btnOpenLog" class="glass-pill" title="Mở nhật ký của máy đang chọn">Nhật ký</button>
         <button id="btnOpenGuide" class="glass-pill" title="Mở hướng dẫn sử dụng">Hướng dẫn</button>
@@ -1164,6 +1165,7 @@ HTML_TEMPLATE = r'''<!doctype html>
                     <button data-act="clean_ram" data-mid="${m.index}" ${(!m.running || !m.booted || m.busy) ? 'disabled' : ''} class="glass-pill" style="color:#bae6fd;border-color:rgba(56,189,248,0.42);" title="Xả cache & dọn app nền giúp hết lag khi treo game (không tắt game đang mở)">🧹 Dọn RAM</button>
                     <button data-act="eco" data-mid="${m.index}" ${(!m.running || !m.booted || m.busy) ? 'disabled' : ''} class="glass-pill ${m.eco_mode ? 'is-active' : ''}" style="color:#a7f3d0;border-color:rgba(52,211,153,0.42);" title="Tắt hiệu ứng chuyển cảnh, giảm sáng &amp; tự động dọn RAM mỗi 30 phút để treo game mượt cả ngày">🌙 ${m.eco_mode ? 'Đang Treo (Eco)' : 'Treo game (Eco)'}</button>
                     <button data-act="compact" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill" style="color:#a7f3d0;border-color:rgba(52,211,153,0.4);">🗜 Thu gọn dung lượng</button>
+                    <button data-act="backup" data-mid="${m.index}" ${(m.running || m.busy) ? 'disabled' : ''} class="glass-pill" style="color:#fde68a;border-color:rgba(252,211,77,0.42);" title="${m.running ? 'Dừng máy ảo trước khi sao lưu' : 'Xuất toàn bộ máy ảo (app, tài khoản, IMEI) thành 1 tệp .vdbak để cài lại Win hoặc chuyển máy khác'}">📦 Sao lưu</button>
                     <button data-act="coldboot" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill">↻ Khởi động lại</button>
                     <button data-act="rename" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill">✎ Đổi tên</button>
                     <button data-act="shortcut" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill">+ Desktop</button>
@@ -1344,6 +1346,9 @@ HTML_TEMPLATE = r'''<!doctype html>
             const res = await window.pywebview.api.compact_machine(idx);
             compactStatusMap[idx] = (res && res.message) ? res.message : '';
             refreshState(true);
+          } else if (act === 'backup') {
+            await window.pywebview.api.export_machine(idx);
+            refreshState(true);
           } else if (act === 'test_proxy') {
             const addrEl = container.querySelector(`input[data-field="proxy_address"][data-mid="${idx}"]`);
             const modeEl = container.querySelector(`select[data-field="proxy_mode"][data-mid="${idx}"]`);
@@ -1502,6 +1507,10 @@ HTML_TEMPLATE = r'''<!doctype html>
     document.getElementById('btnCancelCreate').addEventListener('click', () => setSlide(false));
     document.getElementById('btnBannerClose').addEventListener('click', async () => {
       await window.pywebview.api.clear_notice();
+      refreshState(true);
+    });
+    document.getElementById('btnImportBackup').addEventListener('click', async () => {
+      await window.pywebview.api.import_machine();
       refreshState(true);
     });
     document.getElementById('btnPickSdk').addEventListener('click', async () => {
@@ -2208,6 +2217,142 @@ class LiquidGlassBridge:
         self.work.submit(worker)
         return {'ok': True, 'message': 'Đang thu gọn đĩa ảo…'}
 
+    def export_machine(self, index):
+        with self.lock:
+            m = self._find_machine(int(index))
+            if not m or m.running or m.busy or not self.window or self.sdk_setup_active:
+                return {'ok': False}
+            safe_name = ''.join(ch if ch.isalnum() or ch in ('-', '_') else '_' for ch in m.name).strip('_') or f'May_{m.index}'
+            dlg_save = webview.FileDialog.SAVE if hasattr(webview, 'FileDialog') else webview.SAVE_DIALOG
+        chosen = self.window.create_file_dialog(
+            dlg_save,
+            save_filename=f'VietDroid-{safe_name}.vdbak',
+            file_types=('Sao lưu VietDroid (*.vdbak)', 'Tất cả tệp (*.*)'),
+        )
+        if not chosen:
+            return {'ok': False}
+        dest_path = Path(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
+
+        with self.lock:
+            m.busy = True
+            self.sdk_setup_active = True
+            self.sdk_setup_title = f'Đang sao lưu “{m.name}”…'
+            self.sdk_setup_detail = 'Đang nén dữ liệu máy ảo (giữ nguyên app, tài khoản & IMEI)…'
+            self.sdk_setup_percent = 2.0
+
+        def on_prog(title, detail, frac):
+            with self.lock:
+                self.sdk_setup_title = title
+                self.sdk_setup_detail = detail
+                self.sdk_setup_percent = max(2.0, min(99.0, float(frac) * 100.0))
+
+        def worker():
+            try:
+                out_file, out_bytes = m.export_backup(dest_path, progress_callback=on_prog)
+                size_gb = out_bytes / (1024 ** 3)
+                size_str = f'{size_gb:.2f} GB' if size_gb >= 0.5 else f'{out_bytes / (1024 ** 2):.1f} MB'
+                m.status = ('Đã sao lưu xong', out_file.name)
+                self._set_notice(
+                    'Sao lưu máy ảo thành công',
+                    f'Đã xuất “{m.name}” ra {out_file} ({size_str}). Khi cài lại Windows hoặc sang máy mới, bấm 📥 Nhập máy để khôi phục nguyên vẹn!',
+                )
+            except Exception as error:
+                m.status = ('Sao lưu lỗi', str(error))
+                self._set_notice('Sao lưu thất bại', str(error))
+            finally:
+                with self.lock:
+                    m.busy = False
+                    self.sdk_setup_active = False
+
+        self.work.submit(worker)
+        return {'ok': True}
+
+    def import_machine(self):
+        if not self.window or self.sdk_setup_active:
+            return {'ok': False}
+        dlg_open = webview.FileDialog.OPEN if hasattr(webview, 'FileDialog') else webview.OPEN_DIALOG
+        files = self.window.create_file_dialog(
+            dlg_open,
+            file_types=('Sao lưu VietDroid (*.vdbak)', 'Tất cả tệp (*.*)'),
+        )
+        if not files:
+            return {'ok': False}
+        backup_path = Path(files[0])
+
+        with self.lock:
+            self.sdk_setup_active = True
+            self.sdk_setup_title = 'Đang kiểm tra tệp sao lưu…'
+            self.sdk_setup_detail = backup_path.name
+            self.sdk_setup_percent = 2.0
+
+        def on_prog(title, detail, frac):
+            with self.lock:
+                self.sdk_setup_title = title
+                self.sdk_setup_detail = detail
+                self.sdk_setup_percent = max(2.0, min(99.0, float(frac) * 100.0))
+
+        def worker():
+            machine = None
+            try:
+                manifest = self.core.read_backup_manifest(backup_path)
+                src = dict(manifest['settings'])
+                with self.lock:
+                    index = self.next_index
+                    existing_names = {entry.name for entry in self.machines}
+                    base_name = self.core.machine_name(src.get('name')) or f'Máy {index}'
+                    name = base_name if base_name not in existing_names else f'{base_name} (Khôi phục)'[:self.core.MAX_MACHINE_NAME]
+                    avd_home = self.core.default_new_avds_dir()
+                    src['index'] = index
+                    src['name'] = name
+                    if not src.get('build_key'):
+                        src['build_key'] = secrets.token_hex(8)
+                    if avd_home != self.core.AVDS:
+                        src['avd_home'] = str(avd_home)
+                    else:
+                        src.pop('avd_home', None)
+                    # Avoid console_port collision if restoring on the same PC alongside the original VM
+                    used_ports = {e.radio.console_port for e in self.machines if e.radio is not None}
+                    radio_dict = src.get('radio')
+                    if isinstance(radio_dict, dict) and radio_dict.get('console_port') in used_ports:
+                        port = 5554 + 2 * (index - 1) if index <= 16 else 20000 + 2 * (index - 17)
+                        while port in used_ports and port <= 65532:
+                            port += 2
+                        radio_dict = dict(radio_dict, console_port=port)
+                        src['radio'] = radio_dict
+                    machine = self.core.Android(self.sdk, index, src)
+                    machine.busy = True
+                    with machine.reserve_storage():
+                        self.machines.append(machine)
+                        self.next_index = index + 1
+                        self._save_machines()
+
+                self.core.extract_backup_avd(backup_path, machine.device_dir, machine.name, progress_callback=on_prog)
+                prof = self.core.PROFILES.get(machine.profile, self.core.PROFILES['Mượt'])
+                machine.configure(prof, machine.renderer)
+                used = machine.disk_usage_bytes()
+                with self.lock:
+                    self._disk_cache[machine.index] = (time.monotonic(), used)
+                machine.status = ('Đã khôi phục xong', 'Bấm ▶ để khởi động với đầy đủ app & tài khoản.')
+                self._set_notice(
+                    'Khôi phục máy ảo thành công',
+                    f'Đã nhập máy “{machine.name}” từ {backup_path.name}. Bấm ▶ để khởi động ngay!',
+                )
+            except Exception as error:
+                if machine is not None:
+                    with self.lock:
+                        if machine in self.machines:
+                            self.machines.remove(machine)
+                            self._save_machines()
+                self._set_notice('Khôi phục thất bại', str(error))
+            finally:
+                with self.lock:
+                    if machine is not None:
+                        machine.busy = False
+                    self.sdk_setup_active = False
+
+        self.work.submit(worker)
+        return {'ok': True}
+
     def open_store(self, index):
         m = self._find_machine(int(index))
         if not m or not m.running:
@@ -2219,9 +2364,10 @@ class LiquidGlassBridge:
         m = self._find_machine(int(index))
         if not m or not m.running or not self.window:
             return {'ok': False}
+        dlg_open = webview.FileDialog.OPEN if hasattr(webview, 'FileDialog') else webview.OPEN_DIALOG
         files = self.window.create_file_dialog(
-            webview.OPEN_DIALOG,
-            file_types=('Ứng dụng Android (*.apk)', 'Tất cả tệp (*.*)'),
+            dlg_open,
+            file_types=('Ứng dụng Android (*.apk;*.xapk;*.apkm;*.apks)', 'Tất cả tệp (*.*)'),
         )
         if not files:
             return {'ok': False}
@@ -2231,7 +2377,7 @@ class LiquidGlassBridge:
             m.busy = True
             m.status = ('Đang cài APK…', apk_path.name)
             try:
-                m.install_apk(apk_path)
+                m.install(apk_path)
                 m.status = ('Đã cài xong APK', apk_path.name)
                 self._set_notice('Cài APK thành công', f'Đã cài {apk_path.name} vào máy “{m.name}”.')
             except Exception as error:
@@ -2265,7 +2411,7 @@ class LiquidGlassBridge:
             spec = self.core.parse_proxy(m.proxy_address, default_scheme=m.proxy_mode)
             if spec is None:
                 return {'ok': False, 'message': 'Nhập host:port[:user:pass]'}
-            info = self.core.test_proxy(spec, 8)
+            info = self.core.test_proxy(spec, 12)
             loc_parts = [p for p in (info.get('country'), info.get('timezone')) if p]
             loc = f' ({" · ".join(loc_parts)})' if loc_parts else ''
             return {'ok': True, 'message': f'● OK · {info["ip"]}{loc} · {info["latency_ms"]} ms'}
@@ -2275,7 +2421,8 @@ class LiquidGlassBridge:
     def pick_sdk(self):
         if not self.window:
             return {'ok': False}
-        folders = self.window.create_file_dialog(webview.FOLDER_DIALOG, directory=str(self.sdk))
+        dlg_folder = webview.FileDialog.FOLDER if hasattr(webview, 'FileDialog') else webview.FOLDER_DIALOG
+        folders = self.window.create_file_dialog(dlg_folder, directory=str(self.sdk))
         if not folders:
             return {'ok': False}
         chosen = Path(folders[0])
@@ -2290,8 +2437,9 @@ class LiquidGlassBridge:
     def pick_create_location(self):
         if not self.window:
             return ''
+        dlg_folder = webview.FileDialog.FOLDER if hasattr(webview, 'FileDialog') else webview.FOLDER_DIALOG
         folders = self.window.create_file_dialog(
-            webview.FOLDER_DIALOG,
+            dlg_folder,
             directory=str(self.core.default_new_avds_dir()),
         )
         return str(folders[0]) if folders else ''

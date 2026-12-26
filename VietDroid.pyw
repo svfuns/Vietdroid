@@ -16,6 +16,7 @@ import threading
 import time
 import tkinter as tk
 import unicodedata
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tkinter import filedialog, font, messagebox, ttk
@@ -37,7 +38,7 @@ else:
 
 
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APP_VERSION = '1.23.12.12.16.10'
+APP_VERSION = '1.23.12.12.16.11'
 APP_COPYRIGHT = '© 2026 Vietdroid.com'
 CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
 if IS_WINDOWS:
@@ -1019,7 +1020,7 @@ class Android:
             bridge = LocalProxyBridge(spec)
             proxy_url = bridge.start()
             with contextlib.suppress(Exception):
-                proxy_geo = test_proxy(spec, timeout=5)
+                proxy_geo = test_proxy(spec, timeout=6)
 
         try:
             image_root = self.sdk / self.image_dir
@@ -1503,9 +1504,153 @@ class Android:
 
     def install(self, apk):
         self.require_connection()
-        code, output = self.command('install', '-r', apk, timeout=180)
+        apk_path = Path(apk)
+        if not apk_path.is_file():
+            raise RuntimeError(f'Không tìm thấy tệp cài đặt: {apk_path.name}')
+        ext = apk_path.suffix.lower()
+        if ext in ('.xapk', '.apkm', '.apks'):
+            with tempfile.TemporaryDirectory(prefix='vd-xapk-') as tmp_dir:
+                tmp_root = Path(tmp_dir)
+                try:
+                    with zipfile.ZipFile(apk_path, 'r') as zf:
+                        zf.extractall(tmp_root)
+                except zipfile.BadZipFile as exc:
+                    raise RuntimeError(f'Tệp {apk_path.name} bị hỏng hoặc không đúng định dạng nén.') from exc
+                apks = sorted(p for p in tmp_root.rglob('*.apk') if p.is_file())
+                if not apks:
+                    raise RuntimeError(f'Không tìm thấy tệp .apk nào bên trong {apk_path.name}.')
+                if len(apks) == 1:
+                    code, output = self.command('install', '-r', str(apks[0]), timeout=240)
+                else:
+                    code, output = self.command('install-multiple', '-r', *(str(p) for p in apks), timeout=240)
+                if code or 'Success' not in output.splitlines():
+                    raise RuntimeError(output or f'Android không cài được {apk_path.name}.')
+                # Push OBB data files if bundled inside XAPK (Android/obb/<pkg>/*.obb)
+                for obb in sorted(p for p in tmp_root.rglob('*.obb') if p.is_file()):
+                    pkg_dir = obb.parent.name
+                    if pkg_dir and pkg_dir.lower() != 'obb':
+                        self.command('shell', 'mkdir', '-p', f'/sdcard/Android/obb/{pkg_dir}', timeout=10)
+                        self.command('push', str(obb), f'/sdcard/Android/obb/{pkg_dir}/{obb.name}', timeout=180)
+            return
+        code, output = self.command('install', '-r', str(apk_path), timeout=240)
         if code or 'Success' not in output.splitlines():
             raise RuntimeError(output or 'Android không cài được APK.')
+
+    def install_apk(self, apk):
+        return self.install(apk)
+
+    def export_backup(self, destination, progress_callback=None):
+        """Export this stopped VM (settings, IMEI/Serial, apps & userdata) into a portable .vdbak archive."""
+        if self.running:
+            raise RuntimeError('Hãy dừng máy ảo này trước khi sao lưu.')
+        if not self.device_dir.is_dir():
+            raise RuntimeError('Máy ảo này chưa có dữ liệu (hãy khởi động ít nhất 1 lần trước khi sao lưu).')
+        dest = Path(destination)
+        if dest.suffix.lower() != '.vdbak':
+            dest = dest.with_suffix('.vdbak')
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp_dest = dest.with_name(dest.name + '.tmp')
+
+        skip_dirs = {'snapshots'}
+        skip_names = {'multiinstance.lock', 'hardware-qemu.ini.lock', 'emulator-user.ini'}
+        files_to_pack = []
+        total_bytes = 0
+        for root_dir, dirs, files in os.walk(self.device_dir):
+            dirs[:] = [d for d in dirs if d.lower() not in skip_dirs]
+            rpath = Path(root_dir)
+            for fname in files:
+                low = fname.lower()
+                if low in skip_names or low.endswith(('.lock', '.pid')) or low.startswith('cache.img'):
+                    continue
+                fpath = rpath / fname
+                try:
+                    sz = fpath.stat().st_size
+                except OSError:
+                    continue
+                rel = fpath.relative_to(self.device_dir).as_posix()
+                files_to_pack.append((fpath, f'avd/{rel}', sz))
+                total_bytes += sz
+
+        manifest = {
+            'format': 'vietdroid-backup-v1',
+            'app_version': APP_VERSION,
+            'exported_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
+            'settings': self.settings(),
+        }
+        done_bytes = 0
+        try:
+            with zipfile.ZipFile(tmp_dest, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as zf:
+                zf.writestr('vietdroid-backup.json', json.dumps(manifest, ensure_ascii=False, indent=2).encode('utf-8'))
+                for fpath, arcname, sz in files_to_pack:
+                    if progress_callback:
+                        frac = (done_bytes / total_bytes) if total_bytes > 0 else 0.0
+                        progress_callback(f'Đang sao lưu “{self.name}”…', f'{fpath.name} ({done_bytes / (1024**3):.2f} / {total_bytes / (1024**3):.2f} GB)', frac)
+                    with fpath.open('rb') as src, zf.open(arcname, 'w', force_zip64=(sz >= (1 << 31))) as dst:
+                        while True:
+                            chunk = src.read(4 * 1024 * 1024)
+                            if not chunk:
+                                break
+                            dst.write(chunk)
+                            done_bytes += len(chunk)
+                            if progress_callback and total_bytes > 0:
+                                progress_callback(
+                                    f'Đang sao lưu “{self.name}”…',
+                                    f'{fpath.name} ({done_bytes / (1024**3):.2f} / {total_bytes / (1024**3):.2f} GB)',
+                                    min(0.99, done_bytes / total_bytes),
+                                )
+            tmp_dest.replace(dest)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                tmp_dest.unlink(missing_ok=True)
+            raise
+        out_size = dest.stat().st_size
+        return dest, out_size
+
+
+def read_backup_manifest(backup_path):
+    path = Path(backup_path)
+    if not path.is_file():
+        raise RuntimeError('Không tìm thấy tệp sao lưu .vdbak.')
+    try:
+        with zipfile.ZipFile(path, 'r') as zf:
+            if 'vietdroid-backup.json' not in zf.namelist():
+                raise RuntimeError('Tệp không phải bản sao lưu VietDroid hợp lệ (.vdbak).')
+            data = json.loads(zf.read('vietdroid-backup.json').decode('utf-8'))
+    except (zipfile.BadZipFile, ValueError, OSError) as exc:
+        raise RuntimeError(f'Không đọc được tệp sao lưu: {exc}') from exc
+    if not isinstance(data, dict) or data.get('format') != 'vietdroid-backup-v1' or not isinstance(data.get('settings'), dict):
+        raise RuntimeError('Định dạng bản sao lưu không hợp lệ hoặc bị hỏng.')
+    return data
+
+
+def extract_backup_avd(backup_path, dest_avd_dir, machine_name_label='', progress_callback=None):
+    dest_root = Path(dest_avd_dir).resolve()
+    dest_root.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(backup_path, 'r') as zf:
+        members = [m for m in zf.infolist() if m.filename.startswith('avd/') and not m.is_dir()]
+        total_bytes = sum(m.file_size for m in members)
+        done_bytes = 0
+        for m in members:
+            rel = m.filename[4:]
+            if not rel or rel.startswith(('/', '\\')) or '..' in Path(rel).parts:
+                raise RuntimeError(f'Đường dẫn không an toàn trong tệp sao lưu: {m.filename}')
+            target = (dest_root / rel).resolve()
+            if dest_root not in target.parents and target != dest_root:
+                raise RuntimeError(f'Đường dẫn không hợp lệ trong tệp sao lưu: {m.filename}')
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(m, 'r') as src, target.open('wb') as dst:
+                while True:
+                    chunk = src.read(4 * 1024 * 1024)
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+                    done_bytes += len(chunk)
+                    if progress_callback and total_bytes > 0:
+                        progress_callback(
+                            f'Đang khôi phục “{machine_name_label}”…',
+                            f'{target.name} ({done_bytes / (1024**3):.2f} / {total_bytes / (1024**3):.2f} GB)',
+                            min(0.99, done_bytes / total_bytes),
+                        )
 
     def require_connection(self):
         if not self.owns_endpoint():
@@ -2976,7 +3121,7 @@ class Window:
             self.notice.configure(text='Nhập địa chỉ proxy (ví dụ: ip:port hoặc ip:port:user:pass) rồi bấm Test.')
             return
         self.notice.configure(text=f'Đang kiểm tra {spec.redacted_label()}…')
-        future = self.work.submit(test_proxy, spec, 8)
+        future = self.work.submit(test_proxy, spec, 12)
         self.proxy_test_job = future
         self.refresh()
 
