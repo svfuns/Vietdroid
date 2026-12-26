@@ -11,7 +11,8 @@ $PywFile = Join-Path $ProjectRoot 'VietDroid.pyw'
 $BuildDir = Join-Path $ProjectRoot '.installer-build'
 $VersionFile = Join-Path $PSScriptRoot 'version_info.txt'
 $IssFile = Join-Path $PSScriptRoot 'VietDroid.iss'
-$OutputExe = Join-Path $ProjectRoot 'VietDroid.exe'
+$OutputDir = Join-Path $BuildDir 'dist\VietDroid'
+$OutputExe = Join-Path $OutputDir 'VietDroid.exe'
 $SetupExe = Join-Path $ProjectRoot 'VietDroid-Setup.exe'
 $WebDir = Join-Path $ProjectRoot 'website'
 $DownloadsDir = Join-Path $WebDir 'downloads'
@@ -84,19 +85,20 @@ foreach ($BomFile in @((Join-Path $PSScriptRoot 'LICENSE_VI.txt'), (Join-Path $P
     }
 }
 
-Write-Host '=== 1. Build VietDroid.exe voi PyInstaller ==='
+Write-Host '=== 1. Build VietDroid (--onedir) voi PyInstaller ==='
 Push-Location $ProjectRoot
 try {
     python -m PyInstaller `
         --noconfirm `
         --clean `
-        --onefile `
+        --onedir `
         --windowed `
         --noupx `
         --name VietDroid `
         --icon (Join-Path $ProjectRoot 'VietDroid.ico') `
         --version-file $VersionFile `
         --hidden-import liquid_glass_ui `
+        --hidden-import keymapper `
         --collect-all webview `
         --collect-all clr_loader `
         --collect-all pythonnet `
@@ -107,7 +109,7 @@ try {
         --add-data "$(Join-Path $ProjectRoot 'README.md');." `
         --workpath (Join-Path $BuildDir 'work') `
         --specpath $BuildDir `
-        --distpath $ProjectRoot `
+        --distpath (Join-Path $BuildDir 'dist') `
         (Join-Path $ProjectRoot 'VietDroid.pyw')
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller that bai voi ma loi $LASTEXITCODE"

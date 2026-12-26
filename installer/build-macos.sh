@@ -50,6 +50,7 @@ cd "${PROJECT_ROOT}"
   --target-arch "${HOST_ARCH}" \
   --collect-data certifi \
   --hidden-import liquid_glass_ui \
+  --hidden-import keymapper \
   --hidden-import webview.platforms.cocoa \
   --collect-all webview \
   --name VietDroid \

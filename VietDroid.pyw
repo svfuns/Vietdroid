@@ -37,7 +37,7 @@ else:
 
 
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APP_VERSION = '1.23.12.12.16.08'
+APP_VERSION = '1.23.12.12.16.09'
 APP_COPYRIGHT = '© 2026 Vietdroid.com'
 CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
 if IS_WINDOWS:
@@ -240,6 +240,7 @@ PROFILES = {
 GRAPHICS = {
     'Tự động': 'auto',
     'GPU của máy': 'host',
+    'DirectX (ANGLE)': 'angle_indirect',
     'GPU của máy (Vulkan)': 'vulkan',
     'Tương thích (OpenGL)': 'opengl',
     'Kết xuất bằng CPU': 'software',
@@ -571,6 +572,9 @@ class Android:
         except (TypeError, ValueError):
             saved_storage = DEFAULT_STORAGE_GB
         self.storage_gb = saved_storage if saved_storage in STORAGE_OPTIONS else DEFAULT_STORAGE_GB
+        self.auto_clean_ram = settings.get('auto_clean_ram') is True
+        self.eco_mode = False
+        self.last_ram_clean = 0.0
         self.root_mode = settings.get('root_mode') is True
         saved_proxy_mode = str(settings.get('proxy_mode', 'none')).strip().lower()
         self.proxy_mode = saved_proxy_mode if saved_proxy_mode in PROXY_MODE_LABELS else 'none'
@@ -585,9 +589,13 @@ class Android:
         self.port = None
         self.started = 0
         self.booted = False
+        self.eco_mode = False
+        self.last_ram_clean = 0.0
         self.awaiting_ui = False
         self.reconnected = False
         self.window_centered = False
+        self._centered_size = None
+        self._centered_at = 0.0
         self.emulator_window = None
         self.emulator_thread = 0
         self.busy = False
@@ -621,6 +629,8 @@ class Android:
             settings['avd_home'] = str(self.avd_home)
         if self.root_mode:
             settings['root_mode'] = True
+        if self.auto_clean_ram:
+            settings['auto_clean_ram'] = True
         if self.proxy_mode != 'none':
             settings['proxy_mode'] = self.proxy_mode
         if self.proxy_address:
@@ -776,6 +786,129 @@ class Android:
             return 0
         return total
 
+    def memory_usage_mb(self):
+        if not self.running or self.process is None:
+            return 0
+        pid = self.process.pid
+        if IS_WINDOWS:
+            try:
+                class _PMC(ctypes.Structure):
+                    _fields_ = [
+                        ('cb', wintypes.DWORD),
+                        ('PageFaultCount', wintypes.DWORD),
+                        ('PeakWorkingSetSize', ctypes.c_size_t),
+                        ('WorkingSetSize', ctypes.c_size_t),
+                        ('QuotaPeakPagedPoolUsage', ctypes.c_size_t),
+                        ('QuotaPagedPoolUsage', ctypes.c_size_t),
+                        ('QuotaPeakNonPagedPoolUsage', ctypes.c_size_t),
+                        ('QuotaNonPagedPoolUsage', ctypes.c_size_t),
+                        ('PagefileUsage', ctypes.c_size_t),
+                        ('PeakPagefileUsage', ctypes.c_size_t),
+                    ]
+                hproc = ctypes.windll.kernel32.OpenProcess(0x0400 | 0x0010, False, pid)
+                if hproc:
+                    try:
+                        pmc = _PMC(cb=ctypes.sizeof(_PMC))
+                        if ctypes.windll.psapi.GetProcessMemoryInfo(hproc, ctypes.byref(pmc), pmc.cb):
+                            return int(round(pmc.WorkingSetSize / (1024 * 1024)))
+                    finally:
+                        ctypes.windll.kernel32.CloseHandle(hproc)
+            except Exception:
+                return 0
+        elif IS_LINUX:
+            with contextlib.suppress(OSError, ValueError):
+                parts = Path(f'/proc/{pid}/statm').read_text().split()
+                if len(parts) >= 2:
+                    return int(round(int(parts[1]) * os.sysconf('SC_PAGE_SIZE') / (1024 * 1024)))
+        elif IS_MACOS:
+            with contextlib.suppress(Exception):
+                out = subprocess.check_output(['ps', '-o', 'rss=', '-p', str(pid)], text=True, timeout=2).strip()
+                if out.isdigit():
+                    return int(round(int(out) / 1024))
+        return 0
+
+    def get_foreground_info(self):
+        if not self.running or not self.booted or not self.serial:
+            return '', 0, 0, 0
+        code, out = self.run(
+            [
+                self.adb, '-s', self.serial, 'shell',
+                'dumpsys window displays | grep -E "mCurrentFocus|mFocusedApp|mCurrentRotation|cur="; '
+                'wm size',
+            ],
+            4,
+        )
+        if code != 0 or not out:
+            return '', 0, 0, 0
+        pkg = ''
+        m = re.search(r'mCurrentFocus=Window\{[^\}]*\s+([A-Za-z0-9_.]+)/', out)
+        if not m:
+            m = re.search(r'mFocusedApp=ActivityRecord\{[^\}]*\s+([A-Za-z0-9_.]+)/', out)
+        if m:
+            pkg = m.group(1)
+        rot = 0
+        rm = re.search(r'mCurrentRotation=ROTATION_(\d+)', out)
+        if rm:
+            rot = {'0': 0, '90': 1, '180': 2, '270': 3}.get(rm.group(1), 0)
+        w, h = 0, 0
+        sm = re.search(r'cur=(\d+)x(\d+)', out)
+        if sm:
+            w, h = int(sm.group(1)), int(sm.group(2))
+        else:
+            sm2 = re.search(r'Physical size:\s*(\d+)x(\d+)', out)
+            if sm2:
+                w, h = int(sm2.group(1)), int(sm2.group(2))
+                if rot in (1, 3):
+                    w, h = h, w
+        return pkg, rot, w, h
+
+    def clean_ram(self):
+        if not self.running or not self.booted or not self.serial:
+            return False, 'Máy ảo chưa khởi động xong để dọn RAM.'
+        fg_pkg, _, _, _ = self.get_foreground_info()
+        with contextlib.suppress(Exception):
+            self.run([self.adb, '-s', self.serial, 'shell', 'logcat', '-c'], 5)
+        with contextlib.suppress(Exception):
+            self.run([self.adb, '-s', self.serial, 'shell', 'pm', 'trim-caches', '512M'], 12)
+        bg_candidates = (
+            'com.google.android.gms',
+            'com.android.vending',
+            'com.android.chrome',
+            'com.google.android.googlequicksearchbox',
+            'com.google.android.apps.photos',
+            'com.google.android.youtube',
+        )
+        trimmed = 0
+        for pkg in bg_candidates:
+            if pkg and pkg != fg_pkg:
+                c, _ = self.run([self.adb, '-s', self.serial, 'shell', 'am', 'send-trim-memory', pkg, 'RUNNING_CRITICAL'], 3)
+                if c == 0:
+                    trimmed += 1
+        self.last_ram_clean = time.monotonic()
+        ram_now = self.memory_usage_mb()
+        ram_txt = f' · RAM hiện tại {ram_now / 1024:.1f} GB' if ram_now else ''
+        return True, f'Đã xả cache & dọn {trimmed} tiến trình nền (giữ nguyên game đang mở){ram_txt}.'
+
+    def set_eco_mode(self, enabled):
+        if not self.running or not self.booted or not self.serial:
+            return False, 'Máy ảo chưa khởi động xong để bật chế độ Treo game.'
+        enabled = bool(enabled)
+        scale = '0' if enabled else '1'
+        bright = '15' if enabled else '180'
+        cmds = (
+            f'settings put global window_animation_scale {scale}',
+            f'settings put global transition_animation_scale {scale}',
+            f'settings put global animator_duration_scale {scale}',
+            f'settings put system screen_brightness {bright}',
+        )
+        self.run([self.adb, '-s', self.serial, 'shell', '; '.join(cmds)], 6)
+        if enabled:
+            self.clean_ram()
+        self.eco_mode = enabled
+        if enabled:
+            return True, 'Đã bật Treo game (Eco): tắt hiệu ứng, giảm sáng, xả cache & tự động dọn RAM mỗi 30 phút.'
+        return True, 'Đã tắt Treo game (Eco): khôi phục hiển thị và hiệu ứng bình thường.'
+
     def compact_disk(self):
         if self.running:
             if self.booted and self.serial:
@@ -922,6 +1055,7 @@ class Android:
                     else:
                         raise
             hardware_changed = self.configure(profile, graphics)
+            self._clear_saved_window_pos()
             sim_path = None
             radio_disk = None
             if self.radio and not self.is_tv:
@@ -949,12 +1083,14 @@ class Android:
             if graphics in GRAPHICS:
                 mapped = GRAPHICS[graphics]
                 graphics = self.automatic_graphics if mapped == 'auto' else mapped
+            if graphics == 'angle_indirect' and not IS_WINDOWS:
+                graphics = 'host'
             gpu_arg = 'host' if graphics in ('opengl', 'vulkan') else graphics
             arguments = [
                 self.emulator, '@' + self.device, *port_args, '-accel', 'on', '-gpu', gpu_arg,
                 '-cores', str(self.allocated_cores(profile)), '-memory', str(mem_mb),
                 '-netspeed', model.cellular_speed,
-                '-no-metrics', '-feature', '-WiFiPacketStream',
+                '-no-boot-anim', '-no-metrics', '-feature', '-WiFiPacketStream',
             ]
             if IS_MACOS:
                 arguments.extend(('-crash-report-mode', 'disabled'))
@@ -1076,9 +1212,10 @@ class Android:
         model = DEVICE_MODELS[self.model_id]
         display = self.display_settings(profile)
         mem_mb = self.allocated_memory(profile)
+        gpu_mode = 'host' if graphics in ('opengl', 'vulkan') or (graphics == 'angle_indirect' and not IS_WINDOWS) else graphics
         hardware = {
             'hw.cpu.ncore': self.allocated_cores(profile), 'hw.ramSize': mem_mb,
-            'hw.gpu.mode': 'host' if graphics in ('opengl', 'vulkan') else graphics,
+            'hw.gpu.mode': gpu_mode,
             'hw.lcd.width': display.width, 'hw.lcd.height': display.height,
             'hw.lcd.density': display.density, 'hw.lcd.vsync': display.refresh_rate,
             'hw.dPad': 'yes' if self.is_tv else 'no', 'hw.trackBall': 'no',
@@ -1245,8 +1382,12 @@ class Android:
         self.direct_qemu = False
         self.abort_cleanup_attempted = False
         self.booted = False
+        self.eco_mode = False
+        self.last_ram_clean = 0.0
         self.awaiting_ui = False
         self.window_centered = False
+        self._centered_size = None
+        self._centered_at = 0.0
         self.emulator_window = None
         self.emulator_thread = 0
 
@@ -1282,6 +1423,16 @@ class Android:
         if current.value != title:
             USER32.SetWindowTextW(window, title)
 
+    def _clear_saved_window_pos(self):
+        ini = self.device_dir / 'emulator-user.ini'
+        if not ini.is_file():
+            return
+        with contextlib.suppress(OSError):
+            lines = ini.read_text(encoding='utf-8', errors='replace').splitlines()
+            kept = [ln for ln in lines if not ln.strip().startswith(('window.x', 'window.y'))]
+            if len(kept) != len(lines):
+                write_text(ini, '\n'.join(kept) + '\n')
+
     def center_window(self, window, area):
         if not IS_WINDOWS:
             return
@@ -1290,9 +1441,20 @@ class Android:
         bounds = wintypes.RECT()
         if USER32.GetWindowRect(window, ctypes.byref(bounds)):
             width, height = bounds.right - bounds.left, bounds.bottom - bounds.top
+            if width < 220 or height < 220:
+                return
             x, y = centered_position(area, width, height)
             flags = 0x4015  # SWP_ASYNCWINDOWPOS | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
-            self.window_centered = bool(USER32.SetWindowPos(window, None, x, y, 0, 0, flags))
+            ok = bool(USER32.SetWindowPos(window, None, x, y, 0, 0, flags))
+            if ok:
+                now = time.monotonic()
+                prev_size = getattr(self, '_centered_size', None)
+                if prev_size != (width, height):
+                    self._centered_size = (width, height)
+                    self._centered_at = now
+                # Keep re-checking for 5s after first visible size in case Qt Emulator resizes/repositions itself
+                if now - getattr(self, '_centered_at', now) >= 4.5 or self.booted:
+                    self.window_centered = True
 
     def reveal_window(self):
         if IS_WINDOWS:

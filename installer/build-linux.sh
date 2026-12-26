@@ -37,6 +37,7 @@ cd "${PROJECT_ROOT}"
   --windowed \
   --collect-data certifi \
   --hidden-import liquid_glass_ui \
+  --hidden-import keymapper \
   --hidden-import webview.platforms.gtk \
   --collect-all webview \
   --name VietDroid \

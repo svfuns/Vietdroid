@@ -16,6 +16,8 @@ from pathlib import Path
 
 import webview
 
+import keymapper
+
 
 HTML_TEMPLATE = r'''<!doctype html>
 <html lang="vi">
@@ -503,6 +505,9 @@ HTML_TEMPLATE = r'''<!doctype html>
     }
     .chip-root { background: rgba(251, 191, 36, 0.18); border-color: rgba(252, 211, 77, 0.42); color: #fde68a; border-radius: 6px; }
     .chip-proxy { background: rgba(34, 211, 238, 0.18); border-color: rgba(103, 232, 249, 0.42); color: #a5f3fc; border-radius: 6px; }
+    .chip-ram { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.42); color: #bae6fd; border-radius: 6px; }
+    .chip-eco { background: rgba(16, 185, 129, 0.22); border-color: rgba(52, 211, 153, 0.48); color: #6ee7b7; border-radius: 6px; }
+    .chip-km { background: rgba(168, 85, 247, 0.22); border-color: rgba(192, 132, 252, 0.48); color: #e9d5ff; border-radius: 6px; }
 
     .cell-disk { text-align: right; font-size: 12px; }
     .cell-disk .used { color: #f8fafc; font-weight: 600; }
@@ -844,6 +849,7 @@ HTML_TEMPLATE = r'''<!doctype html>
                   <label class="field-label">Đồ họa</label>
                   <select id="newGraphics" class="glass-input">
                     <option value="GPU của máy" selected>GPU của máy (OpenGL ổn định)</option>
+                    <option value="DirectX (ANGLE)">DirectX (ANGLE — Windows, ít lag treo lâu)</option>
                     <option value="Tự động">Tự động</option>
                     <option value="GPU của máy (Vulkan)">GPU của máy (Vulkan)</option>
                     <option value="Tương thích (OpenGL)">Tương thích (OpenGL)</option>
@@ -938,9 +944,10 @@ HTML_TEMPLATE = r'''<!doctype html>
     };
     const GRAPHICS_HINTS = {
       'GPU của máy': 'Dùng card đồ họa máy tính qua OpenGL — Mượt và ổn định nhất, tránh lỗi treo game/màn hình trắng.',
+      'DirectX (ANGLE)': 'Dùng DirectX trên Windows — Ít rò rỉ VRAM và đỡ lag dần khi treo game dài giờ trên Intel UHD / laptop.',
       'Tự động': 'Để Android Emulator tự chọn chế độ đồ họa phù hợp với phần cứng máy tính.',
       'GPU của máy (Vulkan)': 'Bật thêm Vulkan cho game 3D mới (nếu gặp lỗi đen/treo trên một số card NVIDIA hãy đổi lại OpenGL).',
-      'Tương thích (OpenGL)': 'Chế độ tương thích ANGLE — Dùng khi driver GPU cũ hoặc gặp lỗi hiển thị nhẹ.',
+      'Tương thích (OpenGL)': 'Chế độ tương thích OpenGL — Dùng khi driver GPU cũ hoặc gặp lỗi hiển thị nhẹ.',
       'Kết xuất bằng CPU': 'Chạy hoàn toàn bằng CPU (SwiftShader) — Dùng khi máy không có card đồ họa hoặc lỗi driver.'
     };
     const CAT_HINTS = {
@@ -1101,7 +1108,8 @@ HTML_TEMPLATE = r'''<!doctype html>
         const isOpen = m.index === expandedIndex;
         const locked = m.running || m.busy;
         const pMsg = proxyStatusMap[m.index] || (m.proxy_mode === 'none' ? 'Chưa bật' : m.proxy_mode.toUpperCase());
-        const cMsg = m.compact_msg || compactStatusMap[m.index] || '';
+        const cMsg = m.action_msg || m.compact_msg || compactStatusMap[m.index] || '';
+        const km = m.keymap || {};
         const statusHtml = m.busy
           ? `<span class="status-busy">● Đang xử lý</span>`
           : (m.running ? `<span class="status-on">● Chạy</span>` : `<span class="status-off">Off</span>`);
@@ -1123,6 +1131,9 @@ HTML_TEMPLATE = r'''<!doctype html>
               </div>
               <div class="cell-badges">
                 <span class="chip">${esc(m.profile)}</span>
+                ${m.running && m.ram_label ? `<span class="chip chip-ram">${esc(m.ram_label)}</span>` : ''}
+                ${m.eco_mode ? '<span class="chip chip-eco">🌙 Eco</span>' : ''}
+                ${km.active ? '<span class="chip chip-km">⌨ Phím</span>' : ''}
                 ${m.root_mode ? '<span class="chip chip-root">Root</span>' : ''}
                 ${m.proxy_mode !== 'none' ? `<span class="chip chip-proxy">${esc(m.proxy_mode.toUpperCase())}</span>` : ''}
               </div>
@@ -1149,6 +1160,9 @@ HTML_TEMPLATE = r'''<!doctype html>
                   <div class="drawer-actions-left">
                     <button data-act="playstore" data-mid="${m.index}" ${(!m.running || m.busy) ? 'disabled' : ''} class="glass-pill">▶ Mở CH Play</button>
                     <button data-act="apk" data-mid="${m.index}" ${(!m.running || m.busy) ? 'disabled' : ''} class="glass-pill">↓ Cài APK</button>
+                    ${(STATE.keymap_supported && !m.is_tv) ? `<button data-act="keymap" data-mid="${m.index}" ${(!m.running || m.busy) ? 'disabled' : ''} class="glass-pill ${(km.editing || km.active) ? 'is-active' : ''}" style="color:#e9d5ff;border-color:rgba(192,132,252,0.45);" title="Mở lớp phủ kéo thả phím chơi game (phím tắt F11)">⌨ Cài phím</button>` : ''}
+                    <button data-act="clean_ram" data-mid="${m.index}" ${(!m.running || !m.booted || m.busy) ? 'disabled' : ''} class="glass-pill" style="color:#bae6fd;border-color:rgba(56,189,248,0.42);" title="Xả cache & dọn app nền giúp hết lag khi treo game (không tắt game đang mở)">🧹 Dọn RAM</button>
+                    <button data-act="eco" data-mid="${m.index}" ${(!m.running || !m.booted || m.busy) ? 'disabled' : ''} class="glass-pill ${m.eco_mode ? 'is-active' : ''}" style="color:#a7f3d0;border-color:rgba(52,211,153,0.42);" title="Tắt hiệu ứng chuyển cảnh, giảm sáng &amp; tự động dọn RAM mỗi 30 phút để treo game mượt cả ngày">🌙 ${m.eco_mode ? 'Đang Treo (Eco)' : 'Treo game (Eco)'}</button>
                     <button data-act="compact" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill" style="color:#a7f3d0;border-color:rgba(52,211,153,0.4);">🗜 Thu gọn dung lượng</button>
                     <button data-act="coldboot" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill">↻ Khởi động lại</button>
                     <button data-act="rename" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill">✎ Đổi tên</button>
@@ -1181,6 +1195,7 @@ HTML_TEMPLATE = r'''<!doctype html>
                       <label class="field-label">Đồ họa</label>
                       <select data-field="graphics" data-mid="${m.index}" ${locked ? 'disabled' : ''} class="glass-input">
                         <option value="GPU của máy" ${m.graphics === 'GPU của máy' ? 'selected' : ''}>GPU của máy (OpenGL ổn định)</option>
+                        <option value="DirectX (ANGLE)" ${m.graphics === 'DirectX (ANGLE)' ? 'selected' : ''}>DirectX (ANGLE — Windows, ít lag treo lâu)</option>
                         <option value="Tự động" ${m.graphics === 'Tự động' ? 'selected' : ''}>Tự động</option>
                         <option value="GPU của máy (Vulkan)" ${m.graphics === 'GPU của máy (Vulkan)' ? 'selected' : ''}>GPU của máy (Vulkan)</option>
                         <option value="Tương thích (OpenGL)" ${m.graphics === 'Tương thích (OpenGL)' ? 'selected' : ''}>Tương thích (OpenGL)</option>
@@ -1218,6 +1233,14 @@ HTML_TEMPLATE = r'''<!doctype html>
                         <div class="toggle-sub">Dùng ảnh Android 14 Google APIs chính chủ · Hỗ trợ app cần quyền Root</div>
                       </div>
                       <button data-toggle="root_mode" data-mid="${m.index}" ${(locked || m.is_tv) ? 'disabled' : ''} type="button" class="toggle-track ${m.root_mode ? 'is-on' : ''}"><span class="toggle-thumb"></span></button>
+                    </div>
+
+                    <div class="toggle-row">
+                      <div>
+                        <div class="toggle-title">Tự dọn RAM mỗi 30 phút</div>
+                        <div class="toggle-sub">${m.eco_mode ? 'Đang tự động kích hoạt theo chế độ Treo game (Eco) · Không tắt game đang mở' : 'Tự xả cache &amp; tiến trình nền định kỳ (chế độ Treo game Eco luôn tự bật tính năng này)'}</div>
+                      </div>
+                      <button data-toggle="auto_clean_ram" data-mid="${m.index}" ${(m.busy || m.eco_mode) ? 'disabled' : ''} type="button" class="toggle-track ${(m.auto_clean_ram || m.eco_mode) ? 'is-on' : ''}"><span class="toggle-thumb"></span></button>
                     </div>
 
                     <div class="field-block" style="padding-top:8px;border-top:1px solid rgba(255,255,255,0.10);">
@@ -1300,6 +1323,17 @@ HTML_TEMPLATE = r'''<!doctype html>
             await window.pywebview.api.open_store(idx);
           } else if (act === 'apk') {
             await window.pywebview.api.install_apk(idx);
+          } else if (act === 'keymap') {
+            const res = await window.pywebview.api.open_keymap_editor(idx);
+            if (res && res.message) compactStatusMap[idx] = res.message;
+          } else if (act === 'clean_ram') {
+            compactStatusMap[idx] = 'Đang dọn RAM & xả cache nền…';
+            renderList(true);
+            await window.pywebview.api.clean_ram(idx);
+          } else if (act === 'eco') {
+            compactStatusMap[idx] = m.eco_mode ? 'Đang tắt chế độ Treo game…' : 'Đang bật chế độ Treo game (Eco)…';
+            renderList(true);
+            await window.pywebview.api.toggle_eco(idx);
           } else if (act === 'coldboot') {
             await window.pywebview.api.start_machine(idx, true);
           } else if (act === 'shortcut') {
@@ -1554,14 +1588,16 @@ HTML_TEMPLATE = r'''<!doctype html>
 class LiquidGlassBridge:
     """Thread-safe bridge between Liquid Glass WebView UI and VietDroid core backend."""
 
-    def __init__(self, core, requested_machine=None, auto_setup=False):
+    def __init__(self, core, requested_machine=None, auto_setup=False, launch_monitor=None):
         self.core = core
         self.window = None
+        self.launch_monitor = launch_monitor
         self.lock = threading.RLock()
         self.work = concurrent.futures.ThreadPoolExecutor(max_workers=6)
         self.sdk = core.find_sdk()
         self.machines, self.next_index, self.deleting = core.load_machines(self.sdk)
         self.analytics = core.AppAnalytics(core.DATA, core.APP_VERSION)
+        self.keymapper = keymapper.KeymapManager(core.DATA)
         self.notice = None
         self.sdk_setup_active = False
         self.sdk_setup_title = ''
@@ -1575,7 +1611,9 @@ class LiquidGlassBridge:
         self.closing = False
         self.stop_poll = threading.Event()
         self._disk_cache = {}
+        self._ram_cache = {}
         self._compact_msg = {}
+        self._action_msg = {}
         self.requested_machine = requested_machine
         self.auto_setup = auto_setup
 
@@ -1605,6 +1643,8 @@ class LiquidGlassBridge:
         self.window = window
 
     def start_background_services(self):
+        if self.core.IS_WINDOWS:
+            threading.Thread(target=self._enforce_host_window_center, daemon=True).start()
         threading.Thread(
             target=lambda: self.analytics.track(
                 'app_open',
@@ -1622,6 +1662,83 @@ class LiquidGlassBridge:
         elif self.requested_machine is not None:
             threading.Thread(target=self._open_requested, args=(self.requested_machine,), daemon=True).start()
         threading.Timer(2.5, lambda: self._check_updates(silent=True)).start()
+
+    def _host_hwnd(self):
+        """Find this process's own VietDroid HWND via pure Win32 EnumWindows (never touch WinForms .native cross-thread)."""
+        if not self.core.IS_WINDOWS:
+            return 0
+        cached = getattr(self, '_cached_host_hwnd', 0)
+        if cached and self.core.USER32.IsWindow(cached):
+            return cached
+        my_pid = os.getpid()
+        found = [0]
+        enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, self.core.wintypes.HWND, self.core.wintypes.LPARAM)
+
+        def _cb(hwnd, _lp):
+            if not self.core.USER32.IsWindowVisible(hwnd):
+                return True
+            pid = self.core.wintypes.DWORD(0)
+            self.core.USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value != my_pid:
+                return True
+            buf = ctypes.create_unicode_buffer(64)
+            self.core.USER32.GetWindowTextW(hwnd, buf, len(buf))
+            if buf.value == 'VietDroid':
+                found[0] = int(hwnd)
+                return False
+            return True
+
+        with contextlib.suppress(Exception):
+            self.core.USER32.EnumWindows(enum_proc(_cb), 0)
+        if found[0]:
+            self._cached_host_hwnd = found[0]
+        return found[0]
+
+    def _host_work_area(self):
+        if self.core.IS_WINDOWS:
+            hwnd = self._host_hwnd()
+            mon = (self.core.display_monitor(hwnd) if hwnd else None) or self.launch_monitor or self.core.display_monitor(None)
+            if mon:
+                info = self.core.MonitorInfo(ctypes.sizeof(self.core.MonitorInfo))
+                if self.core.USER32.GetMonitorInfoW(mon, ctypes.byref(info)):
+                    return info.work
+        return _current_work_area(self.core)
+
+    def _enforce_host_window_center(self):
+        """Center the actual WinForms HWND on the launch monitor using true physical pixels (mixed-DPI safe)."""
+        if not self.core.IS_WINDOWS:
+            return
+        target_mon = self.launch_monitor or self.core.display_monitor(None)
+        for delay in (0.05, 0.25, 0.55, 1.0):
+            time.sleep(delay)
+            if self.closing:
+                return
+            try:
+                hwnd = self._host_hwnd()
+                if not hwnd or not self.core.USER32.IsWindowVisible(hwnd) or self.core.USER32.IsIconic(hwnd):
+                    continue
+                rect = self.core.wintypes.RECT()
+                if not self.core.USER32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                    continue
+                w = int(rect.right - rect.left)
+                h = int(rect.bottom - rect.top)
+                if w < 400 or h < 300:
+                    continue
+                mon = target_mon or self.core.display_monitor(hwnd)
+                area = None
+                if mon:
+                    info = self.core.MonitorInfo(ctypes.sizeof(self.core.MonitorInfo))
+                    if self.core.USER32.GetMonitorInfoW(mon, ctypes.byref(info)):
+                        area = info.work
+                if area is None:
+                    area = _current_work_area(self.core)
+                if area is None:
+                    continue
+                cx, cy = self.core.centered_position(area, w, h)
+                if abs(rect.left - cx) > 2 or abs(rect.top - cy) > 2:
+                    self.core.USER32.SetWindowPos(hwnd, None, int(cx), int(cy), 0, 0, 0x4015)
+            except Exception:
+                pass
 
     def _disk_scan_loop(self):
         while not self.closing:
@@ -1718,6 +1835,9 @@ class LiquidGlassBridge:
                     used_label = '…'
                 prof = self.core.PROFILES.get(m.profile, self.core.PROFILES['Mượt'])
                 disp = m.display_settings(prof)
+                ram_mb = self._ram_cache.get(m.index, 0) if m.running else 0
+                ram_label = f'RAM {ram_mb / 1024:.1f} GB' if ram_mb > 0 else ''
+                km_summary = self.keymapper.get_summary(m) if (m.running and not m.is_tv) else None
                 machine_rows.append({
                     'index': m.index,
                     'name': m.name,
@@ -1731,18 +1851,25 @@ class LiquidGlassBridge:
                     'storage_gb': m.storage_gb,
                     'audio': m.audio,
                     'root_mode': m.root_mode,
+                    'auto_clean_ram': m.auto_clean_ram,
+                    'eco_mode': m.eco_mode,
                     'proxy_mode': m.proxy_mode,
                     'proxy_address': m.proxy_address,
                     'running': m.running,
                     'booted': m.booted,
                     'busy': m.busy,
+                    'ram_mb': ram_mb,
+                    'ram_label': ram_label,
+                    'keymap': km_summary,
                     'status_title': m.status[0],
                     'status_detail': m.status[1],
                     'disk_used_label': used_label,
                     'compact_msg': self._compact_msg.get(m.index, ''),
+                    'action_msg': self._action_msg.get(m.index, ''),
                 })
             return {
                 'version': self.core.APP_VERSION,
+                'keymap_supported': self.core.IS_WINDOWS,
                 'sdk_path': str(self.sdk),
                 'sdk_installed': self._is_sdk_installed(),
                 'recommended_profile': self.core.recommended_profile(),
@@ -1834,8 +1961,12 @@ class LiquidGlassBridge:
 
         def worker():
             try:
+                self.keymapper.stop_machine(m.index)
                 m.stop()
                 m.reap()
+                with self.lock:
+                    self._ram_cache.pop(m.index, None)
+                    self._action_msg.pop(m.index, None)
                 m.status = ('Đã dừng', 'Bấm ▶ để khởi động lại.')
             except Exception as error:
                 m.status = ('Chưa dừng được', str(error))
@@ -1849,31 +1980,106 @@ class LiquidGlassBridge:
     def update_machine(self, index, changes):
         with self.lock:
             m = self._find_machine(int(index))
-            if not m or m.running or m.busy:
+            if not m or m.busy:
                 return {'ok': False}
-            if 'profile' in changes and changes['profile'] in self.core.PROFILES:
-                m.profile = changes['profile']
-            if 'graphics' in changes and changes['graphics'] in self.core.GRAPHICS:
-                m.graphics = changes['graphics']
-            if 'storage_gb' in changes:
-                try:
-                    val = int(changes['storage_gb'])
-                    if val in self.core.STORAGE_OPTIONS:
-                        m.storage_gb = val
-                except (TypeError, ValueError):
-                    pass
-            if 'audio' in changes:
-                m.audio = bool(changes['audio'])
-            if 'root_mode' in changes and not m.is_tv:
-                m.root_mode = bool(changes['root_mode'])
-                if m.root_mode and not m.installed:
-                    threading.Thread(target=self._start_sdk_setup, args=(False, 'root'), daemon=True).start()
-            if 'proxy_mode' in changes and changes['proxy_mode'] in self.core.PROXY_MODE_LABELS:
-                m.proxy_mode = changes['proxy_mode']
-            if 'proxy_address' in changes:
-                m.proxy_address = str(changes['proxy_address']).strip()
+            if 'auto_clean_ram' in changes:
+                m.auto_clean_ram = bool(changes['auto_clean_ram'])
+                if m.auto_clean_ram and m.running and m.last_ram_clean == 0.0:
+                    m.last_ram_clean = time.monotonic()
+            if not m.running:
+                if 'profile' in changes and changes['profile'] in self.core.PROFILES:
+                    m.profile = changes['profile']
+                if 'graphics' in changes and changes['graphics'] in self.core.GRAPHICS:
+                    m.graphics = changes['graphics']
+                if 'storage_gb' in changes:
+                    try:
+                        val = int(changes['storage_gb'])
+                        if val in self.core.STORAGE_OPTIONS:
+                            m.storage_gb = val
+                    except (TypeError, ValueError):
+                        pass
+                if 'audio' in changes:
+                    m.audio = bool(changes['audio'])
+                if 'root_mode' in changes and not m.is_tv:
+                    m.root_mode = bool(changes['root_mode'])
+                    if m.root_mode and not m.installed:
+                        threading.Thread(target=self._start_sdk_setup, args=(False, 'root'), daemon=True).start()
+                if 'proxy_mode' in changes and changes['proxy_mode'] in self.core.PROXY_MODE_LABELS:
+                    m.proxy_mode = changes['proxy_mode']
+                if 'proxy_address' in changes:
+                    m.proxy_address = str(changes['proxy_address']).strip()
             self._save_machines()
         return {'ok': True}
+
+    def clean_ram(self, index):
+        with self.lock:
+            m = self._find_machine(int(index))
+            if not m or not m.running or not m.booted or m.busy:
+                return {'ok': False, 'message': 'Máy ảo chưa sẵn sàng để dọn RAM.'}
+            self._action_msg[m.index] = 'Đang xả cache & dọn RAM nền…'
+
+        def worker():
+            try:
+                ok, msg = m.clean_ram()
+                ram_mb = m.memory_usage_mb()
+                with self.lock:
+                    if ram_mb > 0:
+                        self._ram_cache[m.index] = ram_mb
+                    self._action_msg[m.index] = msg
+                if ok:
+                    m.status = ('Đã dọn RAM', msg)
+            except Exception as error:
+                with self.lock:
+                    self._action_msg[m.index] = f'Lỗi dọn RAM: {error}'
+
+        self.work.submit(worker)
+        return {'ok': True}
+
+    def toggle_eco(self, index):
+        with self.lock:
+            m = self._find_machine(int(index))
+            if not m or not m.running or not m.booted or m.busy:
+                return {'ok': False, 'message': 'Máy ảo chưa sẵn sàng.'}
+            target = not m.eco_mode
+            self._action_msg[m.index] = 'Đang bật Treo game (Eco)…' if target else 'Đang tắt Treo game (Eco)…'
+
+        def worker():
+            try:
+                ok, msg = m.set_eco_mode(target)
+                ram_mb = m.memory_usage_mb()
+                with self.lock:
+                    if ram_mb > 0:
+                        self._ram_cache[m.index] = ram_mb
+                    self._action_msg[m.index] = msg
+                if ok:
+                    m.status = ('Treo game (Eco) đang bật' if m.eco_mode else 'Android sẵn sàng', msg)
+            except Exception as error:
+                with self.lock:
+                    self._action_msg[m.index] = f'Lỗi Eco: {error}'
+
+        self.work.submit(worker)
+        return {'ok': True}
+
+    def open_keymap_editor(self, index):
+        with self.lock:
+            m = self._find_machine(int(index))
+            if not m or not m.running:
+                return {'ok': False, 'message': 'Hãy khởi động máy ảo trước khi mở cài phím.'}
+        ok, msg = self.keymapper.open_editor(m)
+        with self.lock:
+            self._action_msg[m.index] = msg
+        return {'ok': ok, 'message': msg}
+
+    def toggle_keymap(self, index):
+        with self.lock:
+            m = self._find_machine(int(index))
+            if not m or not m.running or m.is_tv:
+                return {'ok': False}
+        sess = self.keymapper.ensure_session(m)
+        enabled = sess.toggle_enabled()
+        with self.lock:
+            self._action_msg[m.index] = 'Đã bật phím chơi game (F1 để tạm dừng khi chat).' if enabled else 'Đã tạm dừng phím chơi game.'
+        return {'ok': True, 'enabled': enabled}
 
     def rename_machine(self, index, new_name):
         with self.lock:
@@ -2262,13 +2468,21 @@ class LiquidGlassBridge:
             return
         if not machine.running:
             failed = machine.process.returncode != 0 or machine.qemu_abort_logged()
+            self.keymapper.stop_machine(machine.index)
             machine.reap()
+            with self.lock:
+                self._ram_cache.pop(machine.index, None)
+                self._action_msg.pop(machine.index, None)
             machine.status = (
                 ('Android thoát do lỗi', 'Xem Nhật ký hoặc bấm ▶ để mở lại.')
                 if failed
                 else ('Đã dừng', 'Bấm ▶ để khởi động lại.')
             )
             return
+        ram_mb = machine.memory_usage_mb()
+        if ram_mb > 0:
+            with self.lock:
+                self._ram_cache[machine.index] = ram_mb
         if not machine.abort_cleanup_attempted and machine.qemu_abort_logged():
             machine.abort_cleanup_attempted = True
             self.work.submit(machine.close_aborted_qemu)
@@ -2277,7 +2491,7 @@ class LiquidGlassBridge:
         if window:
             machine.update_window_title(window)
             if not machine.window_centered:
-                area = _current_work_area(self.core)
+                area = self._host_work_area()
                 if area is not None:
                     machine.center_window(window, area)
         if not machine.booted and machine.probe is None:
@@ -2290,6 +2504,10 @@ class LiquidGlassBridge:
             machine.probe = None
             if readiness == 'ready':
                 machine.booted = True
+                if self.core.IS_WINDOWS and not machine.is_tv:
+                    self.keymapper.ensure_session(machine)
+                if machine.auto_clean_ram and machine.last_ram_clean == 0.0:
+                    machine.last_ram_clean = time.monotonic()
                 if machine.root_mode:
                     machine.status = ('Android Root sẵn sàng', 'Đã bật quyền Root (adb root & su).')
                 else:
@@ -2297,11 +2515,27 @@ class LiquidGlassBridge:
             elif readiness == 'waiting':
                 machine.status = ('Android đang chậm phản hồi', 'Bấm Wait trong cửa sổ Android để tiếp tục.')
             elif time.monotonic() - machine.started > 120:
-                machine.status = ('Đang chờ Android', 'Thử đổi Đồ họa sang OpenGL/CPU hoặc chọn Siêu nhẹ.')
+                machine.status = ('Đang chờ Android', 'Thử đổi Đồ họa sang DirectX (ANGLE)/CPU hoặc chọn Siêu nhẹ.')
+        elif machine.booted and (machine.auto_clean_ram or machine.eco_mode):
+            now = time.monotonic()
+            if machine.last_ram_clean == 0.0:
+                machine.last_ram_clean = now
+            elif now - machine.last_ram_clean >= 1800:
+                machine.last_ram_clean = now
+                self.work.submit(self._auto_clean_worker, machine)
+
+    def _auto_clean_worker(self, machine):
+        with contextlib.suppress(Exception):
+            ok, msg = machine.clean_ram()
+            if ok:
+                with self.lock:
+                    self._action_msg[machine.index] = f'Tự động: {msg}'
 
     def shutdown(self):
         self.closing = True
         self.stop_poll.set()
+        with contextlib.suppress(Exception):
+            self.keymapper.stop_all()
         for m in list(self.machines):
             if m.running:
                 with contextlib.suppress(Exception):
@@ -2369,7 +2603,13 @@ def _brand_logo_html(core):
 
 
 def run_liquid_glass_app(core, requested=None, auto_setup=False):
-    bridge = LiquidGlassBridge(core, requested_machine=requested, auto_setup=auto_setup)
+    launch_mon = core.display_monitor(None) if core.IS_WINDOWS else None
+    bridge = LiquidGlassBridge(
+        core,
+        requested_machine=requested,
+        auto_setup=auto_setup,
+        launch_monitor=launch_mon,
+    )
     html = (
         HTML_TEMPLATE
         .replace('__BRAND_LOGO_HTML__', _brand_logo_html(core))
@@ -2377,14 +2617,22 @@ def run_liquid_glass_app(core, requested=None, auto_setup=False):
     )
     width, height = 1180, 760
     x, y = None, None
-    area = _current_work_area(core)
+    area = None
+    if core.IS_WINDOWS and launch_mon:
+        info = core.MonitorInfo(ctypes.sizeof(core.MonitorInfo))
+        if core.USER32.GetMonitorInfoW(launch_mon, ctypes.byref(info)):
+            area = info.work
+    if area is None:
+        area = _current_work_area(core)
     if area is not None:
         scale = 1.0
         if core.IS_WINDOWS:
             with contextlib.suppress(Exception):
-                mon = core.display_monitor(None)
-                if mon:
-                    scale = max(1.0, core.monitor_dpi(mon) / 96.0)
+                # WinForms computes initial_x*scale using primary monitor DPI before moving to another monitor
+                primary_mon = core.USER32.MonitorFromPoint(core.wintypes.POINT(0, 0), 1)
+                mon_for_scale = launch_mon or primary_mon
+                if mon_for_scale:
+                    scale = max(1.0, core.monitor_dpi(mon_for_scale) / 96.0)
         logical_area = core.SimpleRect(
             int(round(area.left / scale)),
             int(round(area.top / scale)),
@@ -2395,7 +2643,10 @@ def run_liquid_glass_app(core, requested=None, auto_setup=False):
         avail_h = max(600, int(logical_area.bottom - logical_area.top) - 40)
         width = min(width, avail_w)
         height = min(height, avail_h)
-        x, y = core.centered_position(logical_area, width, height)
+        # On Windows, _enforce_host_window_center snaps to exact physical center on launch_mon after creation;
+        # avoid passing x/y multiplied by wrong primary DPI on mixed-DPI multi-monitor setups.
+        if not core.IS_WINDOWS:
+            x, y = core.centered_position(logical_area, width, height)
     window = webview.create_window(
         'VietDroid',
         html=html,
