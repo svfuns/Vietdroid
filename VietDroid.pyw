@@ -38,7 +38,7 @@ else:
 
 
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APP_VERSION = '1.23.12.12.16.11'
+APP_VERSION = '1.23.12.12.16.12'
 APP_COPYRIGHT = '© 2026 Vietdroid.com'
 CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
 if IS_WINDOWS:

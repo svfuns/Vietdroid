@@ -73,6 +73,16 @@ Filename: "{app}\{#MyAppExeName}"; Parameters: "--auto-setup"; Description: "{cm
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--auto-setup"; Flags: nowait skipifnotsilent; Check: ShouldLaunchAfterSilentUpdate
 
 [Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  { Ensure any running or hung VietDroid.exe and its WebView2 child processes exit before overwriting files }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM VietDroid.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(450);
+  Result := '';
+end;
+
 function ShouldLaunchAfterSilentUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:LAUNCHAFTERUPDATE|0}') <> '0';

@@ -2585,10 +2585,26 @@ class LiquidGlassBridge:
                     self.sdk_setup_cancel,
                     on_prog,
                 )
-                self.update_installer = installer
                 self._set_notice('Đang cài đặt bản cập nhật…', 'VietDroid sẽ tự đóng và mở lại sau vài giây.')
-                time.sleep(0.5)
-                if self.window:
+                time.sleep(0.35)
+                self.closing = True
+                self.stop_poll.set()
+                with contextlib.suppress(Exception):
+                    self.keymapper.stop_all()
+                for m in list(self.machines):
+                    if m.running:
+                        with contextlib.suppress(Exception):
+                            m.stop()
+                            m.reap()
+                self._launch_update_installer(installer)
+                if self.core.IS_WINDOWS:
+                    hwnd = self._host_hwnd()
+                    if hwnd:
+                        with contextlib.suppress(Exception):
+                            self.core.USER32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE (async, zero deadlock)
+                    time.sleep(0.7)
+                    os._exit(0)
+                elif self.window:
                     self.window.destroy()
             except Exception as error:
                 self._set_notice('Lỗi cập nhật', str(error))
@@ -2688,6 +2704,27 @@ class LiquidGlassBridge:
                 with self.lock:
                     self._action_msg[machine.index] = f'Tự động: {msg}'
 
+    def _launch_update_installer(self, installer):
+        if installer is None or not Path(installer).is_file():
+            return
+        installer = Path(installer)
+        if self.core.IS_WINDOWS:
+            with contextlib.suppress(OSError):
+                ctypes.windll.shell32.ShellExecuteW(
+                    None,
+                    'open',
+                    str(installer),
+                    '/SILENT /CLOSEAPPLICATIONS /LAUNCHAFTERUPDATE',
+                    str(installer.parent),
+                    1,
+                )
+        elif self.core.IS_MACOS:
+            with contextlib.suppress(OSError):
+                subprocess.Popen(['open', str(installer)])
+        elif self.core.IS_LINUX:
+            with contextlib.suppress(OSError):
+                subprocess.Popen(['xdg-open', str(installer.parent)])
+
     def shutdown(self):
         self.closing = True
         self.stop_poll.set()
@@ -2700,23 +2737,9 @@ class LiquidGlassBridge:
                     m.reap()
         self.work.shutdown(wait=False)
         installer = self.update_installer
-        if installer is not None and installer.is_file():
-            if self.core.IS_WINDOWS:
-                with contextlib.suppress(OSError):
-                    ctypes.windll.shell32.ShellExecuteW(
-                        None,
-                        'open',
-                        str(installer),
-                        '/SILENT /CLOSEAPPLICATIONS /LAUNCHAFTERUPDATE',
-                        str(installer.parent),
-                        1,
-                    )
-            elif self.core.IS_MACOS:
-                with contextlib.suppress(OSError):
-                    subprocess.Popen(['open', str(installer)])
-            elif self.core.IS_LINUX:
-                with contextlib.suppress(OSError):
-                    subprocess.Popen(['xdg-open', str(installer.parent)])
+        self.update_installer = None
+        if installer is not None:
+            self._launch_update_installer(installer)
 
 
 def _current_work_area(core):

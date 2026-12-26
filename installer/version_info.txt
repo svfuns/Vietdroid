@@ -18,12 +18,12 @@ VSVersionInfo(
           [
             StringStruct('CompanyName', 'Vietdroid.com'),
             StringStruct('FileDescription', 'VietDroid'),
-            StringStruct('FileVersion', '1.23.12.12.16.11'),
+            StringStruct('FileVersion', '1.23.12.12.16.12'),
             StringStruct('InternalName', 'VietDroid'),
             StringStruct('LegalCopyright', '© 2026 Vietdroid.com'),
             StringStruct('OriginalFilename', 'VietDroid.exe'),
             StringStruct('ProductName', 'VietDroid'),
-            StringStruct('ProductVersion', '1.23.12.12.16.11'),
+            StringStruct('ProductVersion', '1.23.12.12.16.12'),
           ]
         )
       ]
