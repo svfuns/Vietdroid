@@ -1775,14 +1775,45 @@ class LiquidGlassBridge:
                 mode = m.image_mode
                 threading.Thread(target=self._start_sdk_setup, args=(False, mode), daemon=True).start()
                 return {'ok': False, 'needs_sdk': True}
+            if m.running and not cold_boot:
+                return {'ok': False}
+            previous_radio = m.radio
+            previous_build_key = m.build_key
+            if previous_radio is None or previous_radio.imei is None or previous_build_key is None:
+                try:
+                    profiles = [entry.radio for entry in self.machines]
+                    m.radio = (
+                        previous_radio.with_imei(profiles)
+                        if previous_radio
+                        else self.core.RadioProfile.create(m.index, profiles)
+                    )
+                    if previous_build_key is None:
+                        m.build_key = secrets.token_hex(8)
+                    self._save_machines()
+                except (OSError, ValueError) as error:
+                    m.radio = previous_radio
+                    m.build_key = previous_build_key
+                    m.status = ('Chưa lưu được thông tin máy', str(error))
+                    self._set_notice(f'Lỗi lưu cấu hình {m.name}', str(error))
+                    return {'ok': False}
             m.busy = True
             m.status = ('Đang khởi động lại…' if cold_boot else 'Đang khởi động…', 'Vui lòng chờ Android khởi tạo.')
+            profile = self.core.PROFILES[m.profile]
+            renderer = m.renderer
+            audio = m.audio
+            was_running = m.running
 
         def worker():
             try:
-                m.start(self.core.PROFILES[m.profile], m.graphics, m.audio, cold_boot=bool(cold_boot))
+                if was_running and cold_boot:
+                    m.stop()
+                    deadline = time.monotonic() + 15
+                    while m.running and time.monotonic() < deadline:
+                        time.sleep(0.25)
+                m.reap()
+                m.start(profile, renderer, audio, cold_boot=bool(cold_boot))
                 m.status = ('Đang mở Android…', 'Cửa sổ máy ảo sẽ hiện trong giây lát.')
-                self.analytics.track('machine_start', profile=m.profile, graphics=m.graphics, root=m.root_mode)
+                self.analytics.track('machine_start', profile=m.profile, graphics=renderer, root=m.root_mode)
             except Exception as error:
                 m.reap()
                 m.status = ('Chưa khởi động được', str(error))

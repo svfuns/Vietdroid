@@ -37,7 +37,7 @@ else:
 
 
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APP_VERSION = '1.23.12.12.16.07'
+APP_VERSION = '1.23.12.12.16.08'
 APP_COPYRIGHT = '© 2026 Vietdroid.com'
 CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
 if IS_WINDOWS:
@@ -75,14 +75,24 @@ if IS_WINDOWS:
     USER32.MonitorFromWindow.argtypes = (wintypes.HWND, wintypes.DWORD)
     USER32.MonitorFromWindow.restype = wintypes.HMONITOR
     USER32.GetMonitorInfoW.argtypes = (wintypes.HMONITOR, ctypes.c_void_p)
-    USER32.GetDpiForWindow.argtypes = (wintypes.HWND,)
+    GET_DPI_FOR_WINDOW = getattr(USER32, 'GetDpiForWindow', None)
+    if GET_DPI_FOR_WINDOW is not None:
+        GET_DPI_FOR_WINDOW.argtypes = (wintypes.HWND,)
+    GET_DPI_FOR_SYSTEM = getattr(USER32, 'GetDpiForSystem', None)
+    SET_DPI_AWARENESS_CONTEXT = getattr(USER32, 'SetProcessDpiAwarenessContext', None)
     USER32.IsHungAppWindow.argtypes = (wintypes.HWND,)
-    SHCORE = ctypes.WinDLL('shcore')
-    SHCORE.GetDpiForMonitor.argtypes = (wintypes.HMONITOR, ctypes.c_int,
-                                        ctypes.POINTER(wintypes.UINT), ctypes.POINTER(wintypes.UINT))
+    try:
+        SHCORE = ctypes.WinDLL('shcore')
+        SHCORE.GetDpiForMonitor.argtypes = (wintypes.HMONITOR, ctypes.c_int,
+                                            ctypes.POINTER(wintypes.UINT), ctypes.POINTER(wintypes.UINT))
+    except (OSError, AttributeError):
+        SHCORE = None
 else:
     USER32 = None
     SHCORE = None
+    GET_DPI_FOR_WINDOW = None
+    GET_DPI_FOR_SYSTEM = None
+    SET_DPI_AWARENESS_CONTEXT = None
 
 PAGE = '#0D1728'
 BANNER = '#121E31'
@@ -133,10 +143,17 @@ def display_monitor(window=None):
 def monitor_dpi(monitor):
     if not IS_WINDOWS:
         return 96
-    x, y = wintypes.UINT(), wintypes.UINT()
-    if SHCORE.GetDpiForMonitor(monitor, 0, ctypes.byref(x), ctypes.byref(y)) == 0:
-        return y.value
-    return USER32.GetDpiForSystem() or 96
+    if SHCORE is not None and monitor:
+        x, y = wintypes.UINT(), wintypes.UINT()
+        try:
+            if SHCORE.GetDpiForMonitor(monitor, 0, ctypes.byref(x), ctypes.byref(y)) == 0 and y.value:
+                return y.value
+        except OSError:
+            pass
+    if GET_DPI_FOR_SYSTEM is not None:
+        with contextlib.suppress(OSError):
+            return GET_DPI_FOR_SYSTEM() or 96
+    return 96
 
 
 def monitor_work_area(root, monitor):
@@ -929,6 +946,9 @@ class Android:
             port = claim_port(self.radio.console_port if self.radio else None)
             port_args = ('-port', str(port)) if port <= 5584 else ('-ports', f'{port},{port + 1}')
             mem_mb = self.allocated_memory(profile)
+            if graphics in GRAPHICS:
+                mapped = GRAPHICS[graphics]
+                graphics = self.automatic_graphics if mapped == 'auto' else mapped
             gpu_arg = 'host' if graphics in ('opengl', 'vulkan') else graphics
             arguments = [
                 self.emulator, '@' + self.device, *port_args, '-accel', 'on', '-gpu', gpu_arg,
@@ -2099,15 +2119,16 @@ class Window:
         root.geometry(f'{width}x{height}+{x}+{y}')
         root.deiconify()
         if IS_WINDOWS:
-            USER32.GetAncestor.restype = wintypes.HWND
-            frame = USER32.GetAncestor(wintypes.HWND(root.winfo_id()), 2)  # GA_ROOT
-            dark_titlebar = wintypes.BOOL(True)
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(frame), 20, ctypes.byref(dark_titlebar), ctypes.sizeof(dark_titlebar))
+            with contextlib.suppress(Exception):
+                USER32.GetAncestor.restype = wintypes.HWND
+                frame = USER32.GetAncestor(wintypes.HWND(root.winfo_id()), 2)  # GA_ROOT
+                dark_titlebar = wintypes.BOOL(True)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(frame), 20, ctypes.byref(dark_titlebar), ctypes.sizeof(dark_titlebar))
 
     def update_dpi(self, event):
-        if not IS_WINDOWS or event.widget is not self.root:
+        if not IS_WINDOWS or GET_DPI_FOR_WINDOW is None or event.widget is not self.root:
             return
-        dpi = USER32.GetDpiForWindow(self.root.winfo_id())
+        dpi = GET_DPI_FOR_WINDOW(self.root.winfo_id())
         if dpi and dpi != self.dpi:
             self.dpi = dpi
             self.root.tk.call('tk', 'scaling', dpi / 72)
@@ -3493,8 +3514,16 @@ if __name__ == '__main__':
     if '--self-test' in sys.argv[1:]:
         _run_self_test()
     if IS_WINDOWS:
-        # Set per-monitor DPI awareness before Tk creates any windows.
-        USER32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        # Set per-monitor DPI awareness before creating windows (with fallback for older Windows).
+        if SET_DPI_AWARENESS_CONTEXT is not None:
+            with contextlib.suppress(OSError):
+                SET_DPI_AWARENESS_CONTEXT(ctypes.c_void_p(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        elif SHCORE is not None:
+            with contextlib.suppress(OSError, AttributeError):
+                SHCORE.SetProcessDpiAwareness(2)
+        else:
+            with contextlib.suppress(OSError, AttributeError):
+                USER32.SetProcessDPIAware()
     requested = None
     auto_setup = '--auto-setup' in sys.argv[1:]
     if len(sys.argv) >= 3 and sys.argv[1] == '--machine' and re.fullmatch(r'[1-9][0-9]{0,8}', sys.argv[2]):
