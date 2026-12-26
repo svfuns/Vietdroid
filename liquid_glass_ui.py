@@ -1257,7 +1257,7 @@ HTML_TEMPLATE = r'''<!doctype html>
                         <input data-field="proxy_address" data-mid="${m.index}" ${locked ? 'disabled' : ''} type="text" value="${esc(m.proxy_address)}" placeholder="host:port hoặc host:port:user:pass" class="glass-input">
                         <button data-act="test_proxy" data-mid="${m.index}" class="glass-pill" style="color:#a5f3fc;padding:6px 11px;">Test IP</button>
                       </div>
-                      <p class="field-hint">${locked ? 'Dừng máy ảo này trước khi thay đổi cấu hình, Root hoặc Proxy.' : 'Mỗi máy ảo chạy 1 IP riêng biệt — tự động lưu khi chỉnh.'}</p>
+                      <p class="field-hint">${locked ? 'Dừng máy ảo này trước khi thay đổi cấu hình, Root hoặc Proxy.' : 'Mỗi máy ảo chạy 1 IP riêng biệt — tự động chặn rò rỉ QUIC Chrome + đồng bộ múi giờ &amp; GPS theo IP Proxy.'}</p>
                     </div>
                   </div>
                 </div>
@@ -2266,8 +2266,9 @@ class LiquidGlassBridge:
             if spec is None:
                 return {'ok': False, 'message': 'Nhập host:port[:user:pass]'}
             info = self.core.test_proxy(spec, 8)
-            country = f' ({info["country"]})' if info.get('country') else ''
-            return {'ok': True, 'message': f'● OK · {info["ip"]}{country} · {info["latency_ms"]} ms'}
+            loc_parts = [p for p in (info.get('country'), info.get('timezone')) if p]
+            loc = f' ({" · ".join(loc_parts)})' if loc_parts else ''
+            return {'ok': True, 'message': f'● OK · {info["ip"]}{loc} · {info["latency_ms"]} ms'}
         except Exception as error:
             return {'ok': False, 'message': f'Lỗi: {error}'}
 
@@ -2508,7 +2509,15 @@ class LiquidGlassBridge:
                     self.keymapper.ensure_session(machine)
                 if machine.auto_clean_ram and machine.last_ram_clean == 0.0:
                     machine.last_ram_clean = time.monotonic()
-                if machine.root_mode:
+                if machine.proxy_mode != 'none' and machine.proxy_bridge is not None:
+                    geo = machine.proxy_geo or {}
+                    geo_tag = ' · '.join(p for p in (geo.get('country'), geo.get('timezone')) if p)
+                    geo_str = f' ({geo_tag})' if geo_tag else ''
+                    machine.status = (
+                        f'Android sẵn sàng · Proxy{geo_str}',
+                        'Đã bật chống rò rỉ QUIC/UDP + đồng bộ múi giờ & GPS theo IP Proxy.',
+                    )
+                elif machine.root_mode:
                     machine.status = ('Android Root sẵn sàng', 'Đã bật quyền Root (adb root & su).')
                 else:
                     machine.status = ('Android sẵn sàng', 'Mở CH Play hoặc cài APK trực tiếp.')

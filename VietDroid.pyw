@@ -25,7 +25,7 @@ from uuid import uuid4
 from analytics import AppAnalytics
 from android_setup import ANDROID_ABI, EXE_SUFFIX, IS_LINUX, IS_MACOS, IS_WINDOWS, TV_ABI, SetupCancelled, install_android_sdk
 from boot_model import profile_ramdisk
-from proxy_bridge import LocalSocksBridge, PROXY_MODES, PROXY_MODE_LABELS, parse_proxy, test_proxy
+from proxy_bridge import LocalProxyBridge, LocalSocksBridge, PROXY_MODES, PROXY_MODE_LABELS, parse_proxy, test_proxy
 from radio import RadioProfile, system_with_imei
 from updater import UpdateCancelled, check_for_update, download_update
 
@@ -37,7 +37,7 @@ else:
 
 
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APP_VERSION = '1.23.12.12.16.09'
+APP_VERSION = '1.23.12.12.16.10'
 APP_COPYRIGHT = '© 2026 Vietdroid.com'
 CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
 if IS_WINDOWS:
@@ -580,6 +580,8 @@ class Android:
         self.proxy_mode = saved_proxy_mode if saved_proxy_mode in PROXY_MODE_LABELS else 'none'
         self.proxy_address = str(settings.get('proxy_address', '')).strip()
         self.proxy_bridge = None
+        self.proxy_geo = None
+        self.proxy_applied = False
         self.root_elevated = False
         self.process = None
         self.engine_alias = None
@@ -1007,15 +1009,17 @@ class Android:
 
         proxy_url = None
         bridge = None
+        proxy_geo = None
         if self.proxy_mode != 'none':
             spec = parse_proxy(self.proxy_address, default_scheme=self.proxy_mode)
             if spec is None:
                 raise RuntimeError('Bạn đã bật Proxy nhưng chưa nhập địa chỉ (ví dụ: ip:port hoặc ip:port:user:pass).')
-            if spec.scheme == 'socks5':
-                bridge = LocalSocksBridge(spec)
-                proxy_url = bridge.start()
-            else:
-                proxy_url = spec.emulator_url()
+            # Always route through LocalProxyBridge (both HTTP and SOCKS5) so Android global http_proxy
+            # can use 10.0.2.2:<port> cleanly with zero auth prompts and zero Chrome QUIC/UDP leaks.
+            bridge = LocalProxyBridge(spec)
+            proxy_url = bridge.start()
+            with contextlib.suppress(Exception):
+                proxy_geo = test_proxy(spec, timeout=5)
 
         try:
             image_root = self.sdk / self.image_dir
@@ -1098,6 +1102,9 @@ class Android:
                 arguments.append('-writable-system')
             if proxy_url:
                 arguments.extend(('-http-proxy', proxy_url))
+                tz = (proxy_geo or {}).get('timezone') or ''
+                if tz:
+                    arguments.extend(('-timezone', tz))
             if boot_image is not None:
                 arguments.extend(('-ramdisk', boot_image))
             if sim_path is not None:
@@ -1107,7 +1114,7 @@ class Android:
                 arguments.extend(('-feature', '-Vulkan'))
             if not profile.quick_boot or graphics == 'software':
                 arguments.append('-no-snapshot')
-            elif cold_boot or hardware_changed:
+            elif cold_boot or hardware_changed or proxy_url:
                 arguments.append('-no-snapshot-load')
             if mem_mb < 2560:
                 arguments.append('-lowram')
@@ -1128,6 +1135,8 @@ class Android:
                 bridge.stop()
             raise
         self.proxy_bridge = bridge
+        self.proxy_geo = proxy_geo
+        self.proxy_applied = False
         self.root_elevated = False
         self.port = port
         self.serial = f'emulator-{port}'
@@ -1323,7 +1332,27 @@ class Android:
         if self.root_mode and not self.root_elevated:
             self.command('root', timeout=10)
             self.root_elevated = True
+        if not self.proxy_applied:
+            self.apply_proxy_environment()
         return 'ready'
+
+    def apply_proxy_environment(self):
+        self.proxy_applied = True
+        if self.proxy_mode != 'none' and self.proxy_bridge is not None and self.proxy_bridge.guest_address:
+            guest_proxy = self.proxy_bridge.guest_address
+            # Explicit Android global http_proxy disables Chrome QUIC/UDP bypass and routes all apps cleanly.
+            self.command('shell', 'settings', 'put', 'global', 'http_proxy', guest_proxy, timeout=6)
+            geo = self.proxy_geo or {}
+            if geo.get('timezone'):
+                self.command('shell', 'settings', 'put', 'global', 'auto_time_zone', '0', timeout=4)
+            lat, lon = geo.get('lat'), geo.get('lon')
+            if lat is not None and lon is not None:
+                # Android Emulator geo fix takes LONGITUDE first, then LATITUDE
+                self.command('emu', 'geo', 'fix', f'{lon:.6f}', f'{lat:.6f}', timeout=5)
+        else:
+            self.command('shell', 'settings', 'put', 'global', 'http_proxy', ':0', timeout=4)
+            self.command('shell', 'settings', 'delete', 'global', 'http_proxy', timeout=4)
+            self.command('shell', 'settings', 'put', 'global', 'auto_time_zone', '1', timeout=4)
 
     def focused_window(self):
         code, output = self.command('shell', 'dumpsys window | grep mCurrentFocus')
@@ -1377,6 +1406,8 @@ class Android:
         if self.proxy_bridge is not None:
             self.proxy_bridge.stop()
             self.proxy_bridge = None
+        self.proxy_geo = None
+        self.proxy_applied = False
         self.root_elevated = False
         self.process = self.port = self.serial = self.probe = None
         self.direct_qemu = False

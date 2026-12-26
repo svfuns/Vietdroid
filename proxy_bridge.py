@@ -163,11 +163,50 @@ def open_socks5_tunnel(spec: ProxySpec, target_host: str, target_port: int, time
         raise
 
 
+def open_http_tunnel(spec: ProxySpec, target_host: str, target_port: int, timeout=15) -> socket.socket:
+    sock = socket.create_connection((spec.host, spec.port), timeout=timeout)
+    try:
+        sock.settimeout(timeout)
+        auth_header = ''
+        if spec.username:
+            token = base64.b64encode(f'{spec.username}:{spec.password}'.encode('utf-8')).decode('ascii')
+            auth_header = f'Proxy-Authorization: Basic {token}\r\n'
+        host_fmt = f'[{target_host}]' if ':' in target_host else target_host
+        req = (
+            f'CONNECT {host_fmt}:{target_port} HTTP/1.1\r\n'
+            f'Host: {host_fmt}:{target_port}\r\n'
+            f'{auth_header}'
+            'Proxy-Connection: keep-alive\r\n\r\n'
+        ).encode('latin-1')
+        sock.sendall(req)
+        resp = bytearray()
+        while b'\r\n\r\n' not in resp:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise ConnectionError('Proxy HTTP đã đóng kết nối khi tạo đường hầm CONNECT.')
+            resp.extend(chunk)
+            if len(resp) > 32768:
+                raise RuntimeError('Phản hồi CONNECT từ proxy HTTP quá lớn.')
+        status_line = bytes(resp).split(b'\r\n', 1)[0].decode('latin-1', 'replace')
+        parts = status_line.split(' ', 2)
+        if len(parts) < 2 or not parts[1].startswith('2'):
+            raise RuntimeError(f'Proxy HTTP từ chối CONNECT ({status_line}).')
+        return sock
+    except BaseException:
+        sock.close()
+        raise
+
+
 def _relay_bidirectional(client_sock, remote_sock):
+    for s in (client_sock, remote_sock):
+        try:
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
     sockets = (client_sock, remote_sock)
     try:
         while True:
-            readable, _, errored = select.select(sockets, (), sockets, 30)
+            readable, _, errored = select.select(sockets, (), sockets, 120)
             if errored or not readable:
                 break
             for src in readable:
@@ -180,7 +219,7 @@ def _relay_bidirectional(client_sock, remote_sock):
         pass
 
 
-class _SocksBridgeServer(socketserver.ThreadingTCPServer):
+class _ProxyBridgeServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
@@ -194,6 +233,7 @@ class _BridgeHandler(socketserver.BaseRequestHandler):
         client = self.request
         client.settimeout(20)
         remote = None
+        spec = self.server.spec
         try:
             header_buf = bytearray()
             while b'\r\n\r\n' not in header_buf:
@@ -213,7 +253,10 @@ class _BridgeHandler(socketserver.BaseRequestHandler):
 
             if method.upper() == 'CONNECT':
                 host, port = _split_host_port(target)
-                remote = open_socks5_tunnel(self.server.spec, host, port, timeout=15)
+                if spec.scheme == 'socks5':
+                    remote = open_socks5_tunnel(spec, host, port, timeout=15)
+                else:
+                    remote = open_http_tunnel(spec, host, port, timeout=15)
                 client.sendall(b'HTTP/1.1 200 Connection Established\r\n\r\n')
                 if extra_body:
                     remote.sendall(extra_body)
@@ -235,15 +278,32 @@ class _BridgeHandler(socketserver.BaseRequestHandler):
                 path = parsed.path or '/'
                 if parsed.query:
                     path += '?' + parsed.query
-                remote = open_socks5_tunnel(self.server.spec, host, port, timeout=15)
-                out_lines = [f'{method} {path} {version}']
-                for hdr in lines[1:]:
-                    if not hdr:
-                        continue
-                    low = hdr.lower()
-                    if low.startswith('proxy-connection:') or low.startswith('proxy-authorization:'):
-                        continue
-                    out_lines.append(hdr)
+                if spec.scheme == 'socks5':
+                    remote = open_socks5_tunnel(spec, host, port, timeout=15)
+                    out_lines = [f'{method} {path} {version}']
+                    for hdr in lines[1:]:
+                        if not hdr:
+                            continue
+                        low = hdr.lower()
+                        if low.startswith('proxy-connection:') or low.startswith('proxy-authorization:'):
+                            continue
+                        out_lines.append(hdr)
+                else:
+                    remote = socket.create_connection((spec.host, spec.port), timeout=15)
+                    host_fmt = f'[{host}]' if ':' in host else host
+                    abs_target = target if target.startswith(('http://', 'https://')) else f'http://{host_fmt}:{port}{path}'
+                    out_lines = [f'{method} {abs_target} {version}']
+                    for hdr in lines[1:]:
+                        if not hdr:
+                            continue
+                        low = hdr.lower()
+                        if low.startswith('proxy-connection:') or low.startswith('proxy-authorization:'):
+                            continue
+                        out_lines.append(hdr)
+                    if spec.username:
+                        token = base64.b64encode(f'{spec.username}:{spec.password}'.encode('utf-8')).decode('ascii')
+                        out_lines.append(f'Proxy-Authorization: Basic {token}')
+                    out_lines.append('Proxy-Connection: close')
                 rebuilt = ('\r\n'.join(out_lines) + '\r\n\r\n').encode('latin-1')
                 remote.sendall(rebuilt + extra_body)
 
@@ -263,28 +323,40 @@ class _BridgeHandler(socketserver.BaseRequestHandler):
                     pass
 
 
-class LocalSocksBridge:
+class LocalProxyBridge:
+    """Local unauthenticated HTTP proxy bridge forwarding to upstream HTTP or SOCKS5 proxy."""
+
     def __init__(self, spec: ProxySpec):
         self.spec = spec
+        self.port = 0
         self._server = None
         self._thread = None
 
     def start(self) -> str:
-        self._server = _SocksBridgeServer(self.spec)
-        port = self._server.server_address[1]
+        self._server = _ProxyBridgeServer(self.spec)
+        self.port = int(self._server.server_address[1])
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
-        return f'http://127.0.0.1:{port}'
+        return f'http://127.0.0.1:{self.port}'
+
+    @property
+    def guest_address(self) -> str:
+        return f'10.0.2.2:{self.port}' if self.port else ''
 
     def stop(self):
         server = self._server
         self._server = None
+        self.port = 0
         if server is not None:
             try:
                 server.shutdown()
                 server.server_close()
             except OSError:
                 pass
+
+
+# Backward-compatible alias
+LocalSocksBridge = LocalProxyBridge
 
 
 def _http_get_over_socket(sock, host, path):
@@ -318,7 +390,7 @@ def _http_get_over_socket(sock, host, path):
 def test_proxy(spec: ProxySpec, timeout=8):
     started = time.monotonic()
     target_host = 'ip-api.com'
-    target_path = '/json/?fields=status,query,countryCode,isp'
+    target_path = '/json/?fields=status,query,countryCode,regionName,city,lat,lon,timezone,isp'
 
     if spec.scheme == 'socks5':
         sock = open_socks5_tunnel(spec, target_host, 80, timeout=timeout)
@@ -373,5 +445,23 @@ def test_proxy(spec: ProxySpec, timeout=8):
     data = json.loads(body[json_start:json_end + 1])
     ip = str(data.get('query') or data.get('ip') or '').strip()
     country = str(data.get('countryCode') or '').strip()
+    city = str(data.get('city') or '').strip()
+    region = str(data.get('regionName') or '').strip()
     isp = str(data.get('isp') or '').strip()
-    return {'ip': ip, 'country': country, 'isp': isp, 'latency_ms': latency_ms}
+    raw_tz = str(data.get('timezone') or '').strip()
+    tz = raw_tz if re.fullmatch(r'[A-Za-z0-9_/+.-]{3,64}', raw_tz) else ''
+    lat = data.get('lat')
+    lon = data.get('lon')
+    lat = float(lat) if isinstance(lat, (int, float)) and -90.0 <= float(lat) <= 90.0 else None
+    lon = float(lon) if isinstance(lon, (int, float)) and -180.0 <= float(lon) <= 180.0 else None
+    return {
+        'ip': ip,
+        'country': country,
+        'city': city,
+        'region': region,
+        'lat': lat,
+        'lon': lon,
+        'timezone': tz,
+        'isp': isp,
+        'latency_ms': latency_ms,
+    }
