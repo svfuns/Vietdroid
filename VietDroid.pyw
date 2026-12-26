@@ -38,7 +38,7 @@ else:
 
 
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APP_VERSION = '1.23.12.12.16.12'
+APP_VERSION = '1.23.12.12.16.13'
 APP_COPYRIGHT = '© 2026 Vietdroid.com'
 CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
 if IS_WINDOWS:
@@ -1502,6 +1502,19 @@ class Android:
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 )
 
+    @staticmethod
+    def _apk_error_message(output, fallback):
+        text = (output or '').strip()
+        if 'INSTALL_FAILED_UPDATE_INCOMPATIBLE' in text:
+            return 'Ứng dụng này đã có bản cài sẵn khác chữ ký số (ví dụ bản CH Play vs bản Debug). Hãy gỡ bản cũ trên máy ảo rồi cài lại.'
+        if 'INSTALL_FAILED_VERSION_DOWNGRADE' in text:
+            return 'Tệp APK này cũ hơn phiên bản đang cài trên máy ảo. Hãy gỡ bản mới hơn trên máy ảo trước khi cài.'
+        if 'INSTALL_FAILED_NO_MATCHING_ABIS' in text:
+            return 'Tệp APK không hỗ trợ kiến trúc CPU của máy ảo này (ARM64/x86_64). Hãy tải bản APK tương ứng hoặc tệp .xapk đầy đủ.'
+        if 'INSTALL_FAILED_INSUFFICIENT_STORAGE' in text:
+            return 'Bộ nhớ trong máy ảo không đủ chỗ trống. Hãy tăng ổ cứng máy ảo hoặc bấm Thu gọn dung lượng rồi thử lại.'
+        return text or fallback
+
     def install(self, apk):
         self.require_connection()
         apk_path = Path(apk)
@@ -1524,7 +1537,7 @@ class Android:
                 else:
                     code, output = self.command('install-multiple', '-r', *(str(p) for p in apks), timeout=240)
                 if code or 'Success' not in output.splitlines():
-                    raise RuntimeError(output or f'Android không cài được {apk_path.name}.')
+                    raise RuntimeError(self._apk_error_message(output, f'Android không cài được {apk_path.name}.'))
                 # Push OBB data files if bundled inside XAPK (Android/obb/<pkg>/*.obb)
                 for obb in sorted(p for p in tmp_root.rglob('*.obb') if p.is_file()):
                     pkg_dir = obb.parent.name
@@ -1534,10 +1547,14 @@ class Android:
             return
         code, output = self.command('install', '-r', str(apk_path), timeout=240)
         if code or 'Success' not in output.splitlines():
-            raise RuntimeError(output or 'Android không cài được APK.')
+            raise RuntimeError(self._apk_error_message(output, 'Android không cài được APK.'))
 
     def install_apk(self, apk):
         return self.install(apk)
+
+    def require_connection(self):
+        if not self.owns_endpoint():
+            raise RuntimeError('Android đã ngắt kết nối. Hãy khởi động lại rồi thử lại.')
 
     def export_backup(self, destination, progress_callback=None):
         """Export this stopped VM (settings, IMEI/Serial, apps & userdata) into a portable .vdbak archive."""
@@ -1651,10 +1668,6 @@ def extract_backup_avd(backup_path, dest_avd_dir, machine_name_label='', progres
                             f'{target.name} ({done_bytes / (1024**3):.2f} / {total_bytes / (1024**3):.2f} GB)',
                             min(0.99, done_bytes / total_bytes),
                         )
-
-    def require_connection(self):
-        if not self.owns_endpoint():
-            raise RuntimeError('Android đã ngắt kết nối. Hãy khởi động lại rồi thử lại.')
 
 
 def claim_port(preferred=None):
