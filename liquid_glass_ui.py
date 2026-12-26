@@ -2116,6 +2116,9 @@ class LiquidGlassBridge:
             index = self.next_index
             name = self.core.machine_name(payload.get('name')) or f'Máy {index}'
             avd_home = self.core.storage_home(payload.get('avd_home'))
+            path_issue = _unsafe_emu_path_reason(avd_home)
+            if path_issue:
+                return {'ok': False, 'error': path_issue}
             profile = payload.get('profile') if payload.get('profile') in self.core.PROFILES else self.core.recommended_profile()
             graphics = payload.get('graphics') if payload.get('graphics') in self.core.GRAPHICS else 'GPU của máy'
             try:
@@ -2426,12 +2429,16 @@ class LiquidGlassBridge:
         if not folders:
             return {'ok': False}
         chosen = Path(folders[0])
+        warn = _unsafe_emu_path_reason(chosen)
         with self.lock:
             self.sdk = chosen
             self.core.write_text(self.core.SDK_PATH, str(chosen))
             for m in self.machines:
                 m.set_sdk(chosen)
-            self._set_notice('Đã đổi thư mục SDK', str(chosen))
+            if warn:
+                self._set_notice('Cảnh báo đường dẫn SDK', f'{chosen}\n{warn}')
+            else:
+                self._set_notice('Đã đổi thư mục SDK', str(chosen))
         return {'ok': True}
 
     def pick_create_location(self):
@@ -2638,11 +2645,15 @@ class LiquidGlassBridge:
             with self.lock:
                 self._ram_cache.pop(machine.index, None)
                 self._action_msg.pop(machine.index, None)
-            machine.status = (
-                ('Android thoát do lỗi', 'Xem Nhật ký hoặc bấm ▶ để mở lại.')
-                if failed
-                else ('Đã dừng', 'Bấm ▶ để khởi động lại.')
-            )
+            if failed:
+                path_issue = _unsafe_emu_path_reason(machine.avd_home) or _unsafe_emu_path_reason(self.sdk)
+                if path_issue:
+                    fail_detail = f'{path_issue} (xem Nhật ký).'
+                else:
+                    fail_detail = 'Thử đổi Đồ họa sang DirectX (ANGLE) / CPU hoặc xem Nhật ký.'
+                machine.status = ('Android thoát do lỗi', fail_detail)
+            else:
+                machine.status = ('Đã dừng', 'Bấm ▶ để khởi động lại.')
             return
         ram_mb = machine.memory_usage_mb()
         if ram_mb > 0:
@@ -2669,6 +2680,11 @@ class LiquidGlassBridge:
             machine.probe = None
             if readiness == 'ready':
                 machine.booted = True
+                if self.core.IS_WINDOWS:
+                    emu_win = machine.window_handle()
+                    if emu_win:
+                        with contextlib.suppress(Exception):
+                            self.core.USER32.RedrawWindow(emu_win, None, None, 0x0481)
                 if self.core.IS_WINDOWS and not machine.is_tv:
                     self.keymapper.ensure_session(machine)
                 if machine.auto_clean_ram and machine.last_ram_clean == 0.0:
@@ -2782,6 +2798,65 @@ def _brand_logo_html(core):
     )
 
 
+_JS_API_METHODS = (
+    'ack_update_prompt',
+    'cancel_sdk_setup',
+    'check_updates_manual',
+    'clean_ram',
+    'clear_notice',
+    'compact_machine',
+    'create_machine',
+    'create_shortcut',
+    'delete_machine',
+    'export_machine',
+    'get_catalog',
+    'get_state',
+    'import_machine',
+    'install_apk',
+    'install_update',
+    'open_guide',
+    'open_keymap_editor',
+    'open_log',
+    'open_store',
+    'open_website',
+    'pick_create_location',
+    'pick_sdk',
+    'rename_machine',
+    'run_banner_action',
+    'start_machine',
+    'stop_machine',
+    'test_proxy',
+    'toggle_eco',
+    'toggle_keymap',
+    'update_machine',
+)
+
+
+def _unsafe_emu_path_reason(path):
+    """Detect Windows path characters (commas or non-ASCII Vietnamese) that break QEMU/Emulator."""
+    text = str(path or '')
+    if not text:
+        return ''
+    if ',' in text:
+        return 'Đường dẫn chứa dấu phẩy (,) làm Android Emulator/QEMU lỗi. Hãy chọn thư mục không dấu phẩy (vd: E:\\VietDroid-AVD).'
+    if any(ord(ch) > 127 for ch in text):
+        return 'Đường dẫn chứa ký tự tiếng Việt có dấu dễ làm Android Emulator thoát lỗi. Hãy chọn thư mục không dấu (vd: E:\\VietDroid-AVD).'
+    return ''
+
+
+class _JsApiFacade:
+    """Thin method-only facade passed as pywebview js_api.
+
+    Prevents pywebview's recursive get_functions() introspector (running on a background thread)
+    from walking bridge.window.native (WinForms AccessibilityObject COM deadlock!) or bridge.core (Tkinter).
+    """
+
+    def __init__(self, bridge):
+        self._bridge = bridge
+        for method_name in _JS_API_METHODS:
+            setattr(self, method_name, getattr(bridge, method_name))
+
+
 def run_liquid_glass_app(core, requested=None, auto_setup=False):
     launch_mon = core.display_monitor(None) if core.IS_WINDOWS else None
     bridge = LiquidGlassBridge(
@@ -2790,6 +2865,7 @@ def run_liquid_glass_app(core, requested=None, auto_setup=False):
         auto_setup=auto_setup,
         launch_monitor=launch_mon,
     )
+    js_api = _JsApiFacade(bridge)
     html = (
         HTML_TEMPLATE
         .replace('__BRAND_LOGO_HTML__', _brand_logo_html(core))
@@ -2830,7 +2906,7 @@ def run_liquid_glass_app(core, requested=None, auto_setup=False):
     window = webview.create_window(
         'VietDroid',
         html=html,
-        js_api=bridge,
+        js_api=js_api,
         width=width,
         height=height,
         x=x,

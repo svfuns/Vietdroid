@@ -38,7 +38,7 @@ else:
 
 
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APP_VERSION = '1.23.12.12.16.13'
+APP_VERSION = '1.23.12.12.16.14'
 APP_COPYRIGHT = '© 2026 Vietdroid.com'
 CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
 if IS_WINDOWS:
@@ -82,6 +82,8 @@ if IS_WINDOWS:
     GET_DPI_FOR_SYSTEM = getattr(USER32, 'GetDpiForSystem', None)
     SET_DPI_AWARENESS_CONTEXT = getattr(USER32, 'SetProcessDpiAwarenessContext', None)
     USER32.IsHungAppWindow.argtypes = (wintypes.HWND,)
+    USER32.RedrawWindow.argtypes = (wintypes.HWND, ctypes.c_void_p, wintypes.HRGN, wintypes.UINT)
+    USER32.RedrawWindow.restype = wintypes.BOOL
     try:
         SHCORE = ctypes.WinDLL('shcore')
         SHCORE.GetDpiForMonitor.argtypes = (wintypes.HMONITOR, ctypes.c_int,
@@ -1095,7 +1097,7 @@ class Android:
                 self.emulator, '@' + self.device, *port_args, '-accel', 'on', '-gpu', gpu_arg,
                 '-cores', str(self.allocated_cores(profile)), '-memory', str(mem_mb),
                 '-netspeed', model.cellular_speed,
-                '-no-boot-anim', '-no-metrics', '-feature', '-WiFiPacketStream',
+                '-no-metrics', '-feature', '-WiFiPacketStream',
             ]
             if IS_MACOS:
                 arguments.extend(('-crash-report-mode', 'disabled'))
@@ -1476,17 +1478,19 @@ class Android:
             if width < 220 or height < 220:
                 return
             x, y = centered_position(area, width, height)
-            flags = 0x4015  # SWP_ASYNCWINDOWPOS | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
-            ok = bool(USER32.SetWindowPos(window, None, x, y, 0, 0, flags))
-            if ok:
-                now = time.monotonic()
-                prev_size = getattr(self, '_centered_size', None)
-                if prev_size != (width, height):
-                    self._centered_size = (width, height)
-                    self._centered_at = now
-                # Keep re-checking for 5s after first visible size in case Qt Emulator resizes/repositions itself
-                if now - getattr(self, '_centered_at', now) >= 4.5 or self.booted:
-                    self.window_centered = True
+            if abs(bounds.left - x) > 2 or abs(bounds.top - y) > 2:
+                flags = 0x4015  # SWP_ASYNCWINDOWPOS | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+                if USER32.SetWindowPos(window, None, x, y, 0, 0, flags):
+                    with contextlib.suppress(Exception):
+                        USER32.RedrawWindow(window, None, None, 0x0481)  # RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME
+            now = time.monotonic()
+            prev_size = getattr(self, '_centered_size', None)
+            if prev_size != (width, height):
+                self._centered_size = (width, height)
+                self._centered_at = now
+            # Keep re-checking for 4.5s after first visible size in case Qt Emulator resizes/repositions itself
+            if now - getattr(self, '_centered_at', now) >= 4.5 or self.booted:
+                self.window_centered = True
 
     def reveal_window(self):
         if IS_WINDOWS:
