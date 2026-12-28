@@ -455,9 +455,15 @@ def _extract_archive(archive_path, target_dir, cancel_event, on_progress):
     staging_dir.mkdir(parents=True, exist_ok=True)
     staging_root = staging_dir.resolve()
     try:
+        extracted = False
         if IS_MACOS and Path('/usr/bin/ditto').is_file():
-            _extract_archive_macos(archive_path, staging_dir, cancel_event, on_progress)
-        else:
+            try:
+                _extract_archive_macos(archive_path, staging_dir, cancel_event, on_progress)
+                extracted = True
+            except RuntimeError:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+                staging_dir.mkdir(parents=True, exist_ok=True)
+        if not extracted:
             with zipfile.ZipFile(archive_path, 'r') as zf:
                 infos = zf.infolist()
                 non_empty = [info.filename.replace('\\', '/').lstrip('/') for info in infos if info.filename.strip('/')]

@@ -70,6 +70,7 @@ VietDroid là trình quản lý máy ảo **Android 14** có sẵn **CH Play** d
 
 - **Tạo máy mới:** Bấm **+ Tạo máy mới** → chọn trong 122 mẫu Điện thoại / Tablet / Android TV / Google TV → chọn hiệu năng, ổ cứng, đồ họa, nơi lưu → **✓ Tạo máy ngay**.
 - **Khởi động & Cấu hình:** Bấm **▶** để chạy nhanh; bấm vào dòng máy (hoặc nút **`...`**) để mở đầy đủ thao tác (**CH Play**, **Cài APK/XAPK**, **Cài phím**, **Dọn RAM**, **Treo game Eco**, **Thu gọn dung lượng**, **Sao lưu**, **Đổi tên**, **Desktop**, **Root**, **Proxy**).
+- **Điều khiển nhanh:** Khi máy đang chạy, mở dòng máy để dùng dải **Điều khiển nhanh**: **◁ Quay lại**, **○ Home**, **▢ Đa nhiệm**, **Âm lượng − / +**, **↺ Xoay**, **📷 Chụp** (lưu vào thư mục `Ảnh/VietDroid`) và **⏻ Nguồn** — không cần mở thanh công cụ của Emulator.
 - **Cài phím chơi game (Windows):** Mở game → bấm **`⌨ Cài phím`** (hoặc `F11`) → kéo thả WASD / Skill → **✓ Lưu & Chơi**. Nhấn `F1` khi cần chat, `F2` để ẩn/hiện phím mờ.
 - **Sao lưu & chuyển máy:** Dừng máy ảo → bấm **`📦 Sao lưu`** để xuất file `.vdbak`. Trên máy mới (hoặc sau khi cài lại Win), bấm **`📥 Nhập máy`** chọn file `.vdbak` để khôi phục nguyên vẹn.
 - **Cập nhật & Gỡ cài đặt:** Dữ liệu máy ảo được lưu riêng biệt nên luôn được giữ nguyên 100% khi cập nhật hoặc gỡ ứng dụng.

@@ -108,6 +108,15 @@ MUTED = '#A8BCD7'
 ART_DPIS = (96, 120, 144, 168, 192, 216, 240, 288)
 ART_ICONS = ('sdk', 'book', 'log', 'trash', 'plus', 'start', 'stop', 'play', 'apk', 'restart', 'pencil')
 MAX_MACHINE_NAME = 40
+SCREENSHOTS = Path.home() / 'Pictures' / 'VietDroid'
+QUICK_KEYS = {
+    'back': 'KEYCODE_BACK',
+    'home': 'KEYCODE_HOME',
+    'recents': 'KEYCODE_APP_SWITCH',
+    'volume_down': 'KEYCODE_VOLUME_DOWN',
+    'volume_up': 'KEYCODE_VOLUME_UP',
+    'power': 'KEYCODE_POWER',
+}
 
 
 def machine_name(value):
@@ -1019,6 +1028,40 @@ class Android:
         if enabled:
             return True, 'Đã bật Treo game (Eco): tắt hiệu ứng, hạ ưu tiên CPU, xả cache & tự động dọn RAM mỗi 30 phút.'
         return True, 'Đã tắt Treo game (Eco): khôi phục hiệu năng, hiển thị và hiệu ứng bình thường.'
+
+    def send_key(self, action):
+        keycode = QUICK_KEYS.get(action)
+        if keycode is None:
+            raise ValueError(f'Phím điều khiển không hợp lệ: {action}')
+        code, output = self.command('shell', 'input', 'keyevent', keycode, timeout=6)
+        if code:
+            raise RuntimeError(output or 'Android không nhận phím điều khiển.')
+
+    def rotate_screen(self):
+        # The emulator console rotates both the guest display and the emulator window frame.
+        code, output = self.command('emu', 'rotate', timeout=6)
+        if code or 'KO' in output:
+            raise RuntimeError(output or 'Không xoay được màn hình máy ảo.')
+
+    def take_screenshot(self, folder=SCREENSHOTS):
+        if not self.serial:
+            raise RuntimeError('Android chưa kết nối.')
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = re.sub(r'[^\w-]+', '-', self.name, flags=re.UNICODE).strip('-') or f'May-{self.index}'
+        path = folder / f'{stem}-{time.strftime("%Y%m%d-%H%M%S")}.png'
+        kwargs = {'creationflags': NO_WINDOW_FLAGS} if IS_WINDOWS else {}
+        try:
+            result = subprocess.run(
+                [str(self.adb), '-s', self.serial, 'exec-out', 'screencap', '-p'], env=self.env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15, **kwargs,
+            )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError('Đã hết thời gian chờ Android chụp màn hình.') from None
+        if result.returncode or not result.stdout.startswith(b'\x89PNG\r\n\x1a\n'):
+            raise RuntimeError(result.stderr.decode('utf-8', 'replace').strip() or 'Android không trả về ảnh chụp màn hình.')
+        path.write_bytes(result.stdout)
+        return path
 
     def compact_disk(self):
         if self.running:

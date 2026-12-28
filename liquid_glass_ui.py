@@ -575,6 +575,23 @@ HTML_TEMPLATE = r'''<!doctype html>
       border-bottom: 1px solid rgba(255, 255, 255, 0.10);
     }
     .drawer-actions-left { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .quick-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+    }
+    .quick-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #7dd3fc;
+      margin-right: 4px;
+    }
+    .quick-btn { min-width: 36px; }
     .drawer-status-line { font-size: 11.5px; color: #7dd3fc; }
 
     .settings-grid {
@@ -1057,6 +1074,25 @@ HTML_TEMPLATE = r'''<!doctype html>
       return (cat === 'android_tv' || cat === 'google_tv') ? 'tv' : cat;
     }
 
+    const QUICK_CONTROLS = [
+      { act: 'back', label: '◁', title: 'Quay lại (Back)' },
+      { act: 'home', label: '○', title: 'Màn hình chính (Home)' },
+      { act: 'recents', label: '▢', title: 'Đa nhiệm — các ứng dụng gần đây', phoneOnly: true },
+      { act: 'volume_down', label: '🔉 −', title: 'Giảm âm lượng' },
+      { act: 'volume_up', label: '🔊 +', title: 'Tăng âm lượng' },
+      { act: 'rotate', label: '↺ Xoay', title: 'Xoay màn hình 90°', phoneOnly: true },
+      { act: 'screenshot', label: '📷 Chụp', title: 'Chụp màn hình, lưu vào thư mục Ảnh/VietDroid' },
+      { act: 'power', label: '⏻', title: 'Nút nguồn — tắt / bật màn hình' },
+    ];
+
+    function quickButtons(m) {
+      const ready = m.booted && !m.busy;
+      return QUICK_CONTROLS
+        .filter(q => !(q.phoneOnly && m.is_tv))
+        .map(q => `<button data-quick="${q.act}" data-mid="${m.index}" ${ready ? '' : 'disabled'} class="glass-pill quick-btn" title="${ready ? q.title : 'Chờ máy ảo khởi động xong'}">${q.label}</button>`)
+        .join('');
+    }
+
     function isAlertText(text) {
       const s = String(text || '').toLowerCase();
       return /⚠|lỗi|cảnh báo|không đủ|không thể|không tìm|không tạo|không kiểm tra|thất bại|thoát do lỗi|chưa khởi động|chưa cài|chưa lưu|chưa xóa|chưa dừng|chưa tạo|chưa mở|chưa có|chậm phản hồi|hỏng|ngắt kết nối|thiếu|hãy chọn|nhập host/.test(s);
@@ -1240,6 +1276,13 @@ HTML_TEMPLATE = r'''<!doctype html>
 
             ${isOpen ? `
               <div class="glass-drawer">
+                ${m.running ? `
+                  <div class="quick-controls">
+                    <span class="quick-label">Điều khiển nhanh</span>
+                    ${quickButtons(m)}
+                    <button data-quick-folder="1" class="glass-pill quick-btn" title="Mở thư mục chứa ảnh chụp màn hình">📁 Ảnh đã chụp</button>
+                  </div>
+                ` : ''}
                 <div class="drawer-actions">
                   <div class="drawer-actions-left">
                     ${!(m.root_mode && !m.is_tv) ? `<button data-act="playstore" data-mid="${m.index}" ${(!m.running || !m.booted || m.busy) ? 'disabled' : ''} class="glass-pill" title="${(!m.running || !m.booted) ? 'Chờ máy ảo khởi động xong để mở CH Play' : 'Mở Google Play Store trên máy ảo'}">▶ Mở CH Play</button>` : ''}
@@ -1403,6 +1446,24 @@ HTML_TEMPLATE = r'''<!doctype html>
           await window.pywebview.api.update_machine(idx, { [field]: !m[field] });
           refreshState(true);
         });
+      });
+
+      container.querySelectorAll('[data-quick]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const idx = Number(btn.dataset.mid);
+          const act = btn.dataset.quick;
+          if (act === 'screenshot') {
+            compactStatusMap[idx] = 'Đang chụp màn hình…';
+            renderList(true);
+          }
+          const res = await window.pywebview.api.quick_control(idx, act);
+          if (res && res.message) compactStatusMap[idx] = res.message;
+          refreshState(true);
+        });
+      });
+
+      container.querySelectorAll('[data-quick-folder]').forEach(btn => {
+        btn.addEventListener('click', () => window.pywebview.api.open_screenshots());
       });
 
       container.querySelectorAll('[data-act]').forEach(btn => {
@@ -2266,6 +2327,37 @@ class LiquidGlassBridge:
             self._action_msg[m.index] = 'Đã bật phím chơi game (F1 để tạm dừng khi chat).' if enabled else 'Đã tạm dừng phím chơi game.'
         return {'ok': True, 'enabled': enabled}
 
+    def quick_control(self, index, action):
+        with self.lock:
+            m = self._find_machine(int(index))
+            if not m or not m.running or not m.booted or m.busy:
+                return {'ok': False, 'message': 'Máy ảo chưa sẵn sàng.'}
+        msg = ''
+        try:
+            if action == 'rotate':
+                m.rotate_screen()
+                msg = 'Đã xoay máy ảo 90° (ứng dụng khóa chiều dọc như màn hình chính sẽ giữ nguyên).'
+            elif action == 'screenshot':
+                path = m.take_screenshot()
+                msg = f'Đã lưu ảnh chụp màn hình: {path}'
+            else:
+                m.send_key(action)
+        except Exception as error:
+            msg = f'Lỗi điều khiển: {error}'
+            with self.lock:
+                self._action_msg[m.index] = msg
+            return {'ok': False, 'message': msg}
+        if msg:
+            with self.lock:
+                self._action_msg[m.index] = msg
+        return {'ok': True, 'message': msg}
+
+    def open_screenshots(self):
+        folder = self.core.SCREENSHOTS
+        folder.mkdir(parents=True, exist_ok=True)
+        self._open_file(folder)
+        return {'ok': True}
+
     def rename_machine(self, index, new_name):
         with self.lock:
             m = self._find_machine(int(index))
@@ -3096,10 +3188,12 @@ _JS_API_METHODS = (
     'open_guide',
     'open_keymap_editor',
     'open_log',
+    'open_screenshots',
     'open_store',
     'open_website',
     'pick_create_location',
     'pick_sdk',
+    'quick_control',
     'rename_machine',
     'run_banner_action',
     'start_machine',
