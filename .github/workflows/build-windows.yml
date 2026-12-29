@@ -1,0 +1,94 @@
+name: Build VietDroid (Windows x64 Installer)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional version override (leave blank to read APP_VERSION from VietDroid.pyw)'
+        required: false
+        default: ''
+  push:
+    branches:
+      - main
+      - production
+    paths:
+      - 'VietDroid.pyw'
+      - 'liquid_glass_ui.py'
+      - 'keymapper.py'
+      - 'VietDroid.png'
+      - 'VietDroid.ico'
+      - 'VietDroid-ui.png'
+      - 'VietDroid-glow.png'
+      - 'android_setup.py'
+      - 'boot_model.py'
+      - 'proxy_bridge.py'
+      - 'radio.py'
+      - 'updater.py'
+      - 'analytics.py'
+      - 'installer/build-installer.ps1'
+      - 'installer/VietDroid.iss'
+      - 'installer/LICENSE_VI.txt'
+      - 'installer/Vietnamese.isl'
+      - '.github/workflows/build-windows.yml'
+
+jobs:
+  build-windows:
+    name: Build Windows x64 Installer
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller certifi pywebview pillow cryptography
+
+      - name: Ensure Inno Setup 6 is available
+        shell: pwsh
+        run: |
+          $iscc = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+          }
+          $iscc = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw 'ISCC.exe not found after install' }
+          Write-Host "Using Inno Setup: $iscc"
+
+      - name: Verify Python modules before packaging
+        shell: pwsh
+        run: |
+          python -c "import webview, PIL, liquid_glass_ui, keymapper, android_setup, boot_model, updater; print('WINDOWS_BUILD_IMPORTS_OK')"
+
+      - name: Build VietDroid Windows Installer (.exe)
+        shell: pwsh
+        run: |
+          $ver = '${{ inputs.version }}'
+          if ($ver) {
+            powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Version $ver -SkipSign
+          } else {
+            powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -SkipSign
+          }
+
+      - name: Upload Windows Installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VietDroid-Windows-x64
+          path: |
+            website/downloads/VietDroid-Setup-*.exe
+            website/downloads/VietDroid-Setup.exe
+          if-no-files-found: error
+          retention-days: 30

@@ -114,6 +114,16 @@ Xem chi tiết tại [CONTRIBUTING.md](CONTRIBUTING.md) và chính sách bảo m
 
 ---
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Policy & Privacy:** Xem đầy đủ tại [Code signing policy](https://vietdroid.com/code-signing-policy/) và [Privacy Policy](https://vietdroid.com/privacy/).
+- **Team roles:** Authors/Committers, Reviewers & Approvers: `@svfuns` (MFA enabled on GitHub & SignPath; manual approval for every signed release built via GitHub Actions).
+- **Release integrity:** Mọi bản cập nhật trên `https://vietdroid.com/update.json` đồng thời được xác thực bằng chữ ký số **Ed25519** và mã băm **SHA-256**.
+
+---
+
 ## Bản quyền
 
 Bản quyền © 2026 **Vietdroid.com**.  
