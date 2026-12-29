@@ -95,7 +95,7 @@ cat > "${APPS_DIR}/vietdroid.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=VietDroid
-Comment=Android 14 Emulator Manager (Free Forever)
+Comment=Android 14 & 16 Emulator Manager (Free Forever)
 Exec=${INSTALL_DIR}/VietDroid %U
 Icon=${INSTALL_DIR}/vietdroid.png
 Terminal=false
@@ -129,7 +129,7 @@ VIETDROID CHO LINUX (x86_64) - HUONG DAN NHANH
    sudo usermod -aG kvm "$USER"
    Sau do dang xuat va dang nhap lai Linux.
 
-3. Mo VietDroid va bam "Cai Android 14" de tu dong tai Android 14 goc tu Google.
+3. Mo VietDroid de ung dung tu dong tai va cai Android 14 & 16 goc tu Google.
 
 Trang chu chinh thuc: https://vietdroid.com
 Ban quyen: © 2026 Vietdroid.com
@@ -158,7 +158,7 @@ cat > "${DEB_ROOT}/usr/share/applications/vietdroid.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=VietDroid
-Comment=Android 14 Emulator Manager (Free Forever)
+Comment=Android 14 & 16 Emulator Manager (Free Forever)
 Exec=/opt/vietdroid/VietDroid %U
 Icon=vietdroid
 Terminal=false
@@ -174,8 +174,8 @@ Architecture: amd64
 Recommends: python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1 | gir1.2-webkit2-4.0
 Maintainer: Vietdroid.com <support@vietdroid.com>
 Homepage: https://vietdroid.com
-Description: VietDroid - Lightweight Android 14 Emulator Manager
- Free Forever Android 14 emulator manager with Liquid Glass UI, 122 Phone/Tablet/TV models,
+Description: VietDroid - Lightweight Android 14 & 16 Emulator Manager
+ Free Forever Android 14 & 16 emulator manager with Liquid Glass UI, 122 Phone/Tablet/TV models,
  independent storage & disk compacting, Root/Proxy support, and Ed25519 signed updates.
 CONTROL
 

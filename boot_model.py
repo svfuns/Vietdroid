@@ -94,9 +94,27 @@ def encode_literal_block(archive):
     return b'\xf0' + b'\xff' * full_bytes + bytes([remainder]) + archive
 
 
+def _cpio_entry(ino, mode, nlink, name_bytes, data=b''):
+    name_nul = name_bytes + b'\0'
+    header = (
+        f'070701{ino:08x}{mode:08x}0000000000000000{nlink:08x}00000000'
+        f'{len(data):08x}00000000000000000000000000000000{len(name_nul):08x}00000000'
+    ).encode('ascii')
+    head = header + name_nul
+    head += b'\0' * (-len(head) % 4)
+    body = data + b'\0' * (-len(data) % 4)
+    return head + body
+
+
 def set_boot_properties(archive, settings):
     offset = 0
+    existing = set()
+    trailer_offset = None
+    max_ino = 0x10000
     while archive[offset:offset + 6] == b'070701':
+        ino = int(archive[offset + 6:offset + 14], 16)
+        if ino > max_ino:
+            max_ino = ino
         size_offset = offset + 54
         name_offset = offset + 110
         size = int(archive[size_offset:size_offset + 8], 16)
@@ -107,7 +125,9 @@ def set_boot_properties(archive, settings):
         next_entry = (data_end + 3) & ~3
         if not name_size or data_end > len(archive):
             break
-        if archive[name_offset:name_end - 1] == RAMDISK_PROPERTIES:
+        entry_name = archive[name_offset:name_end - 1]
+        existing.add(entry_name)
+        if entry_name == RAMDISK_PROPERTIES:
             properties = archive[data_offset:data_end].splitlines(keepends=True)
             kept = b''.join(line for line in properties if line.partition(b'=')[0] not in settings)
             values = b''.join(key + b'=' + value + b'\n' for key, value in settings.items())
@@ -115,5 +135,21 @@ def set_boot_properties(archive, settings):
             padded = updated + b'\0' * (-len(updated) % 4)
             return (archive[:size_offset] + f'{len(updated):08x}'.encode('ascii')
                     + archive[size_offset + 8:data_offset] + padded + archive[next_entry:])
+        if entry_name == b'TRAILER!!!':
+            trailer_offset = offset
+            break
         offset = next_entry
+
+    # Android 16 (API 36) ramdisk omits system/etc/ramdisk/build.prop by default,
+    # even though Android 16 init still loads /system/etc/ramdisk/build.prop if present.
+    if trailer_offset is not None:
+        injected = bytearray()
+        next_ino = max_ino + 1
+        for parent_dir in (b'system', b'system/etc', b'system/etc/ramdisk'):
+            if parent_dir not in existing:
+                injected.extend(_cpio_entry(next_ino, 0o040755, 2, parent_dir))
+                next_ino += 1
+        content = b''.join(key + b'=' + value + b'\n' for key, value in settings.items())
+        injected.extend(_cpio_entry(next_ino, 0o100644, 1, RAMDISK_PROPERTIES, content))
+        return archive[:trailer_offset] + bytes(injected) + archive[trailer_offset:]
     raise ValueError('Không tìm thấy cấu hình máy trong tệp khởi động Android.')

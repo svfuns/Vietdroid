@@ -4,6 +4,7 @@ import json
 import math
 import os
 import platform
+import random
 import re
 import shlex
 import shutil
@@ -40,7 +41,7 @@ else:
 
 
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APP_VERSION = '1.23.12.12.16.18'
+APP_VERSION = '1.23.12.12.16.19'
 APP_COPYRIGHT = '© 2026 Vietdroid.com'
 CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
 if IS_WINDOWS:
@@ -56,7 +57,11 @@ SDK_PATH = DATA / 'sdk-path.txt'
 MACHINES = DATA / 'machines.json'
 LAUNCH_REQUEST = DATA / 'launch-request.txt'
 AVDS = DATA / 'avd'
+DEFAULT_API_LEVEL = 34
+SUPPORTED_API_LEVELS = (34, 36)
+ANDROID_VERSION_LABELS = {34: 'Android 14', 36: 'Android 16'}
 IMAGE = f'system-images/android-34/google_apis_playstore/{ANDROID_ABI}/'
+IMAGE_36 = f'system-images/android-36/google_apis_playstore/{ANDROID_ABI}/'
 ROOT_IMAGE = f'system-images/android-34/google_apis/{ANDROID_ABI}/'
 ANDROID_TV_IMAGE = f'system-images/android-34/android-tv/{TV_ABI}/'
 GOOGLE_TV_IMAGE = f'system-images/android-34/google-tv/{TV_ABI}/'
@@ -86,6 +91,11 @@ if IS_WINDOWS:
     USER32.IsHungAppWindow.argtypes = (wintypes.HWND,)
     USER32.RedrawWindow.argtypes = (wintypes.HWND, ctypes.c_void_p, wintypes.HRGN, wintypes.UINT)
     USER32.RedrawWindow.restype = wintypes.BOOL
+    USER32.SetWindowPos.argtypes = (
+        wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT
+    )
+    USER32.SetWindowPos.restype = wintypes.BOOL
+    _ENUM_WIN_PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     try:
         SHCORE = ctypes.WinDLL('shcore')
         SHCORE.GetDpiForMonitor.argtypes = (wintypes.HMONITOR, ctypes.c_int,
@@ -108,6 +118,15 @@ MUTED = '#A8BCD7'
 ART_DPIS = (96, 120, 144, 168, 192, 216, 240, 288)
 ART_ICONS = ('sdk', 'book', 'log', 'trash', 'plus', 'start', 'stop', 'play', 'apk', 'restart', 'pencil')
 MAX_MACHINE_NAME = 40
+SCREENSHOTS_DIR = Path.home() / 'Pictures' / 'VietDroid'
+QUICK_CONTROL_KEYS = {
+    'back': 'KEYCODE_BACK',
+    'home': 'KEYCODE_HOME',
+    'recents': 'KEYCODE_APP_SWITCH',
+    'volume_down': 'KEYCODE_VOLUME_DOWN',
+    'volume_up': 'KEYCODE_VOLUME_UP',
+    'power': 'KEYCODE_POWER',
+}
 
 
 def machine_name(value):
@@ -532,11 +551,32 @@ def default_new_avds_dir():
     return DEFAULT_NEW_AVDS if Path(DEFAULT_NEW_AVDS.anchor).is_dir() else AVDS
 
 
-def external_storage(index, home):
+def normalize_api_level(value, strict=False):
+    if value is None or value == '':
+        return DEFAULT_API_LEVEL
+    try:
+        level = int(value)
+    except (TypeError, ValueError) as exc:
+        if strict:
+            raise ValueError(f'Phiên bản Android ({value}) không hợp lệ.') from exc
+        return DEFAULT_API_LEVEL
+    if level not in SUPPORTED_API_LEVELS:
+        if strict:
+            raise ValueError(f'Phiên bản Android (API {level}) chưa được hỗ trợ trong VietDroid.')
+        return DEFAULT_API_LEVEL
+    return level
+
+
+def avd_device_name(index, api_level=DEFAULT_API_LEVEL):
+    ver_num = 16 if int(api_level) == 36 else 14
+    return f'VietDroid_Android{ver_num}_{index}'
+
+
+def external_storage(index, home, api_level=DEFAULT_API_LEVEL):
     if not home.is_dir():
         raise OSError(f'Không mở được thư mục lưu máy ảo {home}. Kiểm tra ổ đĩa rồi thử lại.')
     resolved_home = home.resolve()
-    device = f'VietDroid_Android14_{index}'
+    device = avd_device_name(index, api_level)
     paths = (home / f'{device}.avd', home / f'{device}.ini', home / f'.{device}.owner')
     for path in paths:
         if path.resolve().parent != resolved_home:
@@ -630,12 +670,153 @@ def _set_process_priority(proc, level):
         pass
 
 
+class VirtualizationError(RuntimeError):
+    """Raised when host hardware virtualization (WHPX/AEHD/BIOS VT-x/KVM/HVF) is not ready."""
+
+    def __init__(self, message, kind='whpx_missing'):
+        super().__init__(message)
+        self.kind = kind
+
+
+AEHD_RELEASE_URL = 'https://github.com/google/android-emulator-hypervisor-driver/releases/download/v2.2/aehd-windows_v2_2_0.zip'
+AEHD_RELEASE_SHA256 = 'd3468debb88c706c5f45d2909d19a8db775ce9b31d9458579c705bdfc29d8a19'
+
+
+def _prepare_google_aehd_dir():
+    """Download and verify Google's official signed AEHD v2.2 driver (~172 KB) as fallback for Windows Ghost/Lite."""
+    aehd_dir = DATA / 'aehd'
+    bat = aehd_dir / 'silent_install.bat'
+    if bat.is_file() and (aehd_dir / 'aehd.Sys').is_file():
+        return aehd_dir
+    try:
+        import hashlib
+        import urllib.request
+        from android_setup import _ssl_context
+
+        req = urllib.request.Request(AEHD_RELEASE_URL, headers={'User-Agent': f'VietDroid/{APP_VERSION}'})
+        with urllib.request.urlopen(req, timeout=18, context=_ssl_context()) as resp:
+            payload = resp.read()
+        if hashlib.sha256(payload).hexdigest().lower() != AEHD_RELEASE_SHA256:
+            return None
+        tmp_dir = DATA / 'aehd.tmp'
+        if tmp_dir.exists():
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        zip_path = tmp_dir / 'aehd.zip'
+        zip_path.write_bytes(payload)
+        with zipfile.ZipFile(zip_path) as zf:
+            for member in zf.namelist():
+                base = Path(member).name
+                if base and not member.endswith('/'):
+                    (tmp_dir / base).write_bytes(zf.read(member))
+        with contextlib.suppress(OSError):
+            zip_path.unlink()
+        if aehd_dir.exists():
+            shutil.rmtree(aehd_dir, ignore_errors=True)
+        tmp_dir.replace(aehd_dir)
+        return aehd_dir if bat.is_file() else None
+    except Exception:
+        return None
+
+
+def launch_windows_whpx_fix():
+    """Launch an elevated official Microsoft DISM + Google AEHD fallback helper to enable Windows virtualization."""
+    if not IS_WINDOWS:
+        return False, 'Chức năng bật ảo hóa tự động chỉ áp dụng trên Windows.'
+    DATA.mkdir(parents=True, exist_ok=True)
+    aehd_dir = _prepare_google_aehd_dir()
+    aehd_bat = str(aehd_dir / 'silent_install.bat') if aehd_dir else ''
+    script = DATA / 'enable-whpx.cmd'
+    lines = [
+        '@echo off',
+        'chcp 65001 >nul',
+        'title VietDroid - Bat ao hoa Windows (WHPX + AEHD)',
+        'echo ==============================================================',
+        'echo   VIETDROID - BAT TU DONG AO HOA WINDOWS (WHPX / GOOGLE AEHD)',
+        'echo ==============================================================',
+        'echo.',
+        'set "WHPX_OK=0"',
+        'echo [1/3] Dang bat Windows Hypervisor Platform (HypervisorPlatform)...',
+        'dism /Online /Enable-Feature /FeatureName:HypervisorPlatform /All /NoRestart',
+        'if %errorlevel%==0 set "WHPX_OK=1"',
+        'if %errorlevel%==3010 set "WHPX_OK=1"',
+        'echo.',
+        'echo [2/3] Dang bat Virtual Machine Platform (VirtualMachinePlatform)...',
+        'dism /Online /Enable-Feature /FeatureName:VirtualMachinePlatform /All /NoRestart',
+        'echo.',
+        'if "%WHPX_OK%"=="1" (',
+        '  echo [3/3] Dang dat hypervisorlaunchtype = auto...',
+        '  bcdedit /set hypervisorlaunchtype auto',
+        '  echo.',
+        '  echo ==============================================================',
+        '  echo   DA BAT XONG WINDOWS HYPERVISOR PLATFORM (WHPX)!',
+        '  echo   QUAN TRONG: Hay bam RESTART (Khoi dong lai) Windows 1 lan.',
+        '  echo   (Khong bam Shut down vi Fast Startup se khong nap driver moi)',
+        '  echo ==============================================================',
+        ') else (',
+        '  echo [!] Ban Windows nay khong co san tinh nang HypervisorPlatform (Windows Lite/Ghost).',
+    ]
+    if aehd_bat:
+        lines.extend([
+            '  echo [3/3] Dang tu dong cai driver ao hoa chinh chu Google (AEHD v2.2)...',
+            f'  pushd "{aehd_dir}"',
+            '  call silent_install.bat',
+            '  popd',
+            '  echo.',
+            '  echo ==============================================================',
+            '  echo   DA CHAY CAI DAT DRIVER GOOGLE AEHD!',
+            '  echo   Neu thay "STATE: 4 RUNNING" la ban mo may ao duoc ngay.',
+            '  echo   Neu bao loi xung dot Hyper-V, hay Restart Windows 1 lan.',
+            '  echo ==============================================================',
+        ])
+    else:
+        lines.extend([
+            '  echo [!] Khong tai duoc goi du phong Google AEHD (kiem tra mang internet).',
+        ])
+    lines.extend([
+        ')',
+        'echo.',
+        'echo Huong dan chi tiet (BIOS VT-x / SVM): https://vietdroid.com/va-loi/windows/loi-ao-hoa-whpx/',
+        'echo.',
+        'pause',
+    ])
+    script.write_bytes(('\r\n'.join(lines) + '\r\n').encode('utf-8'))
+    rc = ctypes.windll.shell32.ShellExecuteW(None, 'runas', 'cmd.exe', f'/c "{script}"', None, 1)
+    if rc <= 32:
+        return False, 'Bạn đã hủy quyền Admin (UAC). Hãy bấm lại "⚡ Bật ảo hóa tự động" rồi chọn Yes, hoặc xem hướng dẫn tại vietdroid.com/va-loi/windows/loi-ao-hoa-whpx/.'
+    return True, 'Đã mở cửa sổ Admin tự bật WHPX (có tự động cài dự phòng Google AEHD cho Windows Ghost/Lite). Chạy xong hãy bấm Restart (Khởi động lại) Windows 1 lần — xem thêm: vietdroid.com/va-loi/windows/loi-ao-hoa-whpx/.'
+
+
+def classify_windows_accel_failure(output):
+    """Classify emulator -accel-check output on Windows into ('bios_disabled' | 'whpx_missing', detail)."""
+    lines = [
+        ln.strip() for ln in str(output or '').splitlines()
+        if ln.strip() and ln.strip().lower() not in ('accel', 'accel:')
+    ]
+    detail = ' '.join(lines)[:160]
+    lower = detail.lower()
+    first_code = lines[0] if lines and lines[0].isdigit() else ''
+    if (
+        first_code in ('1', '2', '3')
+        or any(k in lower for k in ('bios', 'vt-x is disabled', 'svm is disabled', 'not supported by cpu', 'does not support'))
+    ):
+        return 'bios_disabled', detail
+    return 'whpx_missing', detail
+
+
 class Android:
     def __init__(self, sdk, index=1, settings=None):
         self.index = index
-        self.device = f'VietDroid_Android14_{index}'
         self.log = DATA / 'logs' / f'May-{index}.log'
         settings = settings if isinstance(settings, dict) else {}
+        model_id = settings.get('model')
+        self.model_id = model_id if isinstance(model_id, str) and model_id in DEVICE_MODELS else DEFAULT_MODEL
+        raw_api = settings.get('api_level', DEFAULT_API_LEVEL)
+        self.api_level = normalize_api_level(raw_api, strict=True)
+        if DEVICE_MODELS[self.model_id].category in ('android_tv', 'google_tv'):
+            self.api_level = DEFAULT_API_LEVEL
+        self._explicit_api_level = ('api_level' in settings) or (self.api_level != DEFAULT_API_LEVEL)
+        self.device = avd_device_name(index, self.api_level)
         self.avd_home = storage_home(settings.get('avd_home'))
         self.device_dir = self.avd_home / f'{self.device}.avd'
         self.set_sdk(sdk)
@@ -644,8 +825,6 @@ class Android:
         raw_graphics = settings.get('graphics', 'Tự động' if IS_MACOS else 'GPU của máy')
         self.graphics = LEGACY_GRAPHICS_MAP.get(raw_graphics, raw_graphics)
         self.automatic_graphics = 'auto'
-        model_id = settings.get('model')
-        self.model_id = model_id if isinstance(model_id, str) and model_id in DEVICE_MODELS else DEFAULT_MODEL
         self.report_model = settings.get('report_model') is True
         product = settings.get('fingerprint_product')
         self.fingerprint_product = product if product == 'android_x86_64' else None
@@ -669,7 +848,7 @@ class Android:
         self.auto_clean_ram = settings.get('auto_clean_ram') is True
         self.eco_mode = False
         self.last_ram_clean = 0.0
-        self.root_mode = settings.get('root_mode') is True
+        self.root_mode = (settings.get('root_mode') is True) and (self.api_level == DEFAULT_API_LEVEL) and not self.is_tv
         saved_proxy_mode = str(settings.get('proxy_mode', 'none')).strip().lower()
         self.proxy_mode = saved_proxy_mode if saved_proxy_mode in PROXY_MODE_LABELS else 'none'
         self.proxy_address = str(settings.get('proxy_address', '')).strip()
@@ -686,6 +865,8 @@ class Android:
         self.started = 0
         self.booted = False
         self.eco_mode = False
+        self.always_on_top = False
+        self._ramdisk_patched = False
         self.last_ram_clean = 0.0
         self.awaiting_ui = False
         self.reconnected = False
@@ -696,7 +877,13 @@ class Android:
         self.emulator_thread = 0
         self.busy = False
         self.gpu_fallback_tried = False
+        self._ramdisk_patched = False
         self.probe = None
+        self._shake_lock = threading.Lock()
+        self.shaking = False
+        self._shake_stop = threading.Event()
+        self._shake_thread = None
+        self.always_on_top = False
         self.status = ('Đã dừng', 'Bấm Khởi động, sau đó mở CH Play.')
 
     def set_sdk(self, sdk):
@@ -722,9 +909,11 @@ class Android:
             settings['build_key'] = self.build_key
         if self.radio:
             settings['radio'] = self.radio._asdict()
+        if self._explicit_api_level:
+            settings['api_level'] = self.api_level
         if self.avd_home != AVDS:
             settings['avd_home'] = str(self.avd_home)
-        if self.root_mode:
+        if self.root_mode and self.api_level == DEFAULT_API_LEVEL:
             settings['root_mode'] = True
         if self.auto_clean_ram:
             settings['auto_clean_ram'] = True
@@ -739,7 +928,7 @@ class Android:
         if self.avd_home == AVDS:
             yield
             return
-        directory, descriptor, marker = external_storage(self.index, self.avd_home)
+        directory, descriptor, marker = external_storage(self.index, self.avd_home, self.api_level)
         if descriptor.exists():
             raise FileExistsError(f'Thư mục đã có cấu hình của máy số {self.index}. Hãy chọn nơi lưu khác.')
         directory.mkdir()
@@ -774,9 +963,19 @@ class Android:
         return self.category == 'tablet'
 
     @property
+    def android_version_label(self):
+        return ANDROID_VERSION_LABELS.get(self.api_level, f'Android (API {self.api_level})')
+
+    @property
+    def api_label(self):
+        return f'{self.android_version_label} · API {self.api_level}'
+
+    @property
     def image_mode(self):
         if self.is_tv:
             return self.category
+        if self.api_level == 36:
+            return 'playstore_36'
         return 'root' if self.root_mode else 'playstore'
 
     @property
@@ -862,7 +1061,36 @@ class Android:
             return ANDROID_TV_IMAGE
         if self.category == 'google_tv':
             return GOOGLE_TV_IMAGE
+        if self.api_level == 36:
+            return IMAGE_36
         return ROOT_IMAGE if self.root_mode else IMAGE
+
+    def _check_avd_api_conflict(self):
+        """Guard against silently switching Android API level on an existing AVD userdata directory."""
+        expected_tag = f'android-{self.api_level}'
+        ini_path = self.avd_home / f'{self.device}.ini'
+        if ini_path.is_file():
+            with contextlib.suppress(OSError):
+                for ln in ini_path.read_text(encoding='utf-8', errors='replace').splitlines():
+                    if ln.startswith('target='):
+                        found = ln.split('=', 1)[1].strip()
+                        if found.startswith('android-') and found != expected_tag:
+                            raise RuntimeError(
+                                f'Xung đột phiên bản Android tại {ini_path.name}: AVD hiện có đang là {found} '
+                                f'nhưng cấu hình máy yêu cầu {expected_tag}. VietDroid đã dừng để bảo vệ dữ liệu cũ.'
+                            )
+        cfg_path = self.device_dir / 'config.ini'
+        if cfg_path.is_file():
+            with contextlib.suppress(OSError):
+                for ln in cfg_path.read_text(encoding='utf-8', errors='replace').splitlines():
+                    if ln.startswith('image.sysdir.1='):
+                        sysdir = ln.split('=', 1)[1].strip().replace('\\', '/')
+                        m = re.search(r'system-images/(android-\d+)/', sysdir)
+                        if m and m.group(1) != expected_tag:
+                            raise RuntimeError(
+                                f'Xung đột phiên bản Android tại {self.device_dir.name}: dữ liệu hiện có thuộc {m.group(1)} '
+                                f'nhưng cấu hình máy yêu cầu {expected_tag}. VietDroid đã dừng để bảo vệ dữ liệu cũ.'
+                            )
 
     @property
     def installed(self):
@@ -1020,6 +1248,228 @@ class Android:
             return True, 'Đã bật Treo game (Eco): tắt hiệu ứng, hạ ưu tiên CPU, xả cache & tự động dọn RAM mỗi 30 phút.'
         return True, 'Đã tắt Treo game (Eco): khôi phục hiệu năng, hiển thị và hiệu ứng bình thường.'
 
+    def send_quick_key(self, action):
+        self.require_connection()
+        keycode = QUICK_CONTROL_KEYS.get(action)
+        if not keycode:
+            raise ValueError(f'Thao tác điều khiển không hợp lệ: {action}')
+        code, output = self.command('shell', 'input', 'keyevent', keycode, timeout=6)
+        if code != 0:
+            raise RuntimeError(output or 'Không gửi được phím điều khiển tới máy ảo.')
+
+    def rotate_display(self):
+        self.require_connection()
+        code, output = self.command('emu', 'rotate', timeout=6)
+        if code != 0 or 'KO' in output:
+            raise RuntimeError(output or 'Không xoay được màn hình máy ảo.')
+
+    def _console_auth_token(self):
+        candidates = [
+            Path.home() / '.emulator_console_auth_token',
+            self.avd_home.parent / '.emulator_console_auth_token',
+        ]
+        user_home = self.env.get('ANDROID_USER_HOME') if isinstance(self.env, dict) else ''
+        if user_home:
+            candidates.append(Path(user_home) / '.emulator_console_auth_token')
+            candidates.append(Path(user_home).parent / '.emulator_console_auth_token')
+        for path in candidates:
+            if path.is_file():
+                with contextlib.suppress(OSError):
+                    token = path.read_text(encoding='utf-8').strip()
+                    if token:
+                        return token
+        return ''
+
+    def stop_shaking(self):
+        with self._shake_lock:
+            self._shake_stop.set()
+            was = self.shaking
+            self.shaking = False
+        return was
+
+    def toggle_shaking(self):
+        """Toggle continuous natural randomized hand-shake ON/OFF."""
+        with self._shake_lock:
+            if self.shaking:
+                self._shake_stop.set()
+                self.shaking = False
+                return False, 'Đã tắt lắc điện thoại.'
+        self.require_connection()
+        with self._shake_lock:
+            if self.shaking:
+                return True, 'Đang lắc điện thoại liên tục — bấm Lắc lần nữa để tắt.'
+            self._shake_stop.clear()
+            self.shaking = True
+            t = threading.Thread(target=self._shake_loop, daemon=True)
+            self._shake_thread = t
+            t.start()
+        return True, 'Đang lắc điện thoại liên tục (ngẫu nhiên như tay người) — bấm Lắc lần nữa để tắt.'
+
+    def _shake_loop(self):
+        """Continuous natural randomized 3-axis accelerometer + gyroscope shake until stopped."""
+        was_auto_rotate = False
+        try:
+            rot_code, rot_out = self.command('shell', 'settings', 'get', 'system', 'accelerometer_rotation', timeout=3)
+            if rot_code == 0 and rot_out.strip() == '1':
+                was_auto_rotate = True
+                with contextlib.suppress(Exception):
+                    self.command('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0', timeout=3)
+
+            rest_accel = '0:10:0'
+            rest_gyro = '0:0:0'
+            used_tcp = False
+
+            def _next_natural_frame(step_idx):
+                sign = 1 if (step_idx % 2 == 0) else -1
+                # Subtle wave modulation + jitter so amplitude breathes naturally like a human wrist (~2.8g-4.5g)
+                wave = 0.80 + 0.20 * math.sin(step_idx * 0.43 + random.uniform(-0.2, 0.2))
+                intensity = max(0.68, min(1.12, wave + random.uniform(-0.08, 0.08)))
+                ax = int(round(sign * random.uniform(20.0, 32.0) * intensity))
+                ay = int(round(10.0 + sign * random.uniform(14.0, 24.0) * intensity))
+                az_dir = sign if random.random() < 0.72 else -sign
+                az = int(round(az_dir * random.uniform(16.0, 28.0) * intensity))
+                gx = int(round(sign * random.uniform(4.0, 7.5) * intensity))
+                gy = int(round(-sign * random.uniform(3.0, 6.5) * intensity))
+                gz = int(round(az_dir * random.uniform(4.0, 7.5) * intensity))
+                dt = random.uniform(0.052, 0.084)
+                return f'{ax}:{ay}:{az}', f'{gx}:{gy}:{gz}', dt
+
+            if self.port:
+                sock = None
+                try:
+                    sock = socket.create_connection(('127.0.0.1', int(self.port)), timeout=1.5)
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    sock.settimeout(0.8)
+
+                    def _read_resp():
+                        chunks = []
+                        while True:
+                            try:
+                                part = sock.recv(4096)
+                            except socket.timeout:
+                                break
+                            if not part:
+                                break
+                            text = part.decode('utf-8', 'replace')
+                            chunks.append(text)
+                            joined = ''.join(chunks)
+                            if re.search(r'(?:^|\r?\n)(?:OK|KO:)', joined):
+                                break
+                        return ''.join(chunks)
+
+                    _read_resp()
+                    token = self._console_auth_token()
+                    if token:
+                        sock.sendall(f'auth {token}\n'.encode('ascii'))
+                        auth_resp = _read_resp()
+                        if 'KO:' in auth_resp:
+                            raise RuntimeError(auth_resp.strip())
+
+                    sock.sendall(b'sensor get acceleration\n')
+                    get_a = _read_resp()
+                    ma = re.search(r'(-?\d+(?:[.,]\d+)?:-?\d+(?:[.,]\d+)?:-?\d+(?:[.,]\d+)?)', get_a)
+                    if ma:
+                        rest_accel = ma.group(1)
+
+                    sock.sendall(b'sensor get gyroscope\n')
+                    get_g = _read_resp()
+                    mg = re.search(r'(-?\d+(?:[.,]\d+)?:-?\d+(?:[.,]\d+)?:-?\d+(?:[.,]\d+)?)', get_g)
+                    if mg:
+                        rest_gyro = mg.group(1)
+
+                    avec0, gvec0, dt0 = _next_natural_frame(0)
+                    sock.sendall(f'sensor set acceleration {avec0}\n'.encode('ascii'))
+                    first_resp = _read_resp()
+                    if 'KO:' in first_resp:
+                        raise RuntimeError(first_resp.strip())
+                    used_tcp = True
+                    has_gyro = True
+                    sock.sendall(f'sensor set gyroscope {gvec0}\n'.encode('ascii'))
+                    if 'KO:' in _read_resp():
+                        has_gyro = False
+
+                    step = 1
+                    try:
+                        while not self._shake_stop.wait(dt0 if step == 1 else dt):
+                            if not self.running or not self.booted:
+                                break
+                            avec, gvec, dt = _next_natural_frame(step)
+                            step += 1
+                            sock.sendall(f'sensor set acceleration {avec}\n'.encode('ascii'))
+                            _read_resp()
+                            if has_gyro:
+                                sock.sendall(f'sensor set gyroscope {gvec}\n'.encode('ascii'))
+                                _read_resp()
+                    finally:
+                        with contextlib.suppress(OSError):
+                            sock.sendall(f'sensor set acceleration {rest_accel}\n'.encode('ascii'))
+                            _read_resp()
+                        if has_gyro:
+                            with contextlib.suppress(OSError):
+                                sock.sendall(f'sensor set gyroscope {rest_gyro}\n'.encode('ascii'))
+                                _read_resp()
+                except Exception:
+                    if used_tcp:
+                        pass
+                finally:
+                    if sock is not None:
+                        with contextlib.suppress(OSError):
+                            sock.close()
+
+            if not used_tcp:
+                step = 0
+                try:
+                    while not self._shake_stop.is_set() and self.running and self.booted:
+                        avec, _gvec, dt = _next_natural_frame(step)
+                        step += 1
+                        code, out = self.command('emu', 'sensor', 'set', 'acceleration', avec, timeout=5)
+                        if step == 1 and (code != 0 or 'KO' in out):
+                            break
+                        if self._shake_stop.wait(dt):
+                            break
+                finally:
+                    with contextlib.suppress(Exception):
+                        self.command('emu', 'sensor', 'set', 'acceleration', rest_accel, timeout=5)
+        finally:
+            if was_auto_rotate and self.running:
+                with contextlib.suppress(Exception):
+                    time.sleep(0.12)
+                    self.command('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '1', timeout=3)
+            with self._shake_lock:
+                self.shaking = False
+
+    def shake_device(self):
+        """Legacy one-shot helper: toggle continuous shake ON/OFF."""
+        active, _msg = self.toggle_shaking()
+        return active
+
+    def capture_screenshot(self, out_dir=None):
+        self.require_connection()
+        target_dir = Path(out_dir) if out_dir else SCREENSHOTS_DIR
+        target_dir.mkdir(parents=True, exist_ok=True)
+        safe_stem = re.sub(r'[^A-Za-z0-9_-]+', '-', unicodedata.normalize('NFKD', self.name).encode('ascii', 'ignore').decode('ascii')).strip('-')
+        safe_stem = safe_stem[:32] or f'May-{self.index}'
+        stamp = time.strftime('%Y%m%d-%H%M%S')
+        dest = target_dir / f'{safe_stem}-{stamp}.png'
+        seq = 2
+        while dest.exists():
+            dest = target_dir / f'{safe_stem}-{stamp}-{seq}.png'
+            seq += 1
+        kwargs = {'creationflags': NO_WINDOW_FLAGS} if IS_WINDOWS else {}
+        try:
+            proc = subprocess.run(
+                [str(self.adb), '-s', self.serial, 'exec-out', 'screencap', '-p'],
+                env=self.env, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15, **kwargs,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError('Hết thời gian chờ chụp màn hình máy ảo.') from exc
+        if proc.returncode != 0 or not proc.stdout.startswith(b'\x89PNG\r\n\x1a\n'):
+            err_txt = proc.stderr.decode('utf-8', 'replace').strip()
+            raise RuntimeError(err_txt or 'Máy ảo không trả về ảnh PNG hợp lệ.')
+        dest.write_bytes(proc.stdout)
+        return dest
+
     def compact_disk(self):
         if self.running:
             if self.booted and self.serial:
@@ -1103,29 +1553,30 @@ class Android:
                 'google_tv': 'Google TV 14',
                 'root': 'Android 14 Root (google_apis)',
                 'playstore': 'Android 14 Google Play',
+                'playstore_36': 'Android 16 Google Play',
             }
             label = mode_labels[self.image_mode]
             raise RuntimeError(f'Cần Android Emulator, Platform-Tools và {label} ({self.image_abi}).')
+        self._check_avd_api_conflict()
         if self.running:
             raise RuntimeError('Android đang chạy.')
         code, output = self.run([self.emulator, '-accel-check'], 10)
         if code or '0' not in [line.strip() for line in output.splitlines()]:
             if IS_MACOS:
-                raise RuntimeError('Máy Mac chưa hỗ trợ Hypervisor.framework hoặc bản macOS quá cũ cho Android Emulator.')
+                raise VirtualizationError('Máy Mac chưa hỗ trợ Hypervisor.framework hoặc bản macOS quá cũ cho Android Emulator.', kind='other')
             if IS_LINUX:
-                raise RuntimeError('Máy Linux cần bật KVM (/dev/kvm). Chạy: sudo usermod -aG kvm $USER rồi đăng nhập lại.')
-            detail = ' '.join(
-                ln.strip() for ln in output.splitlines()
-                if ln.strip() and ln.strip().lower() != 'accel' and ln.strip().lower() != 'accel:'
-            )[:140]
-            if detail:
-                raise RuntimeError(
-                    f'Máy chưa bật xong ảo hóa phần cứng ({detail}). '
-                    'Kiểm tra VT-x/SVM trong BIOS, bật Windows Hypervisor Platform rồi Restart (xem vietdroid.com/va-loi/windows/loi-ao-hoa-whpx/).'
+                raise VirtualizationError('Máy Linux cần bật KVM (/dev/kvm). Chạy: sudo usermod -aG kvm $USER rồi đăng nhập lại.', kind='other')
+            kind, detail = classify_windows_accel_failure(output)
+            if kind == 'bios_disabled':
+                raise VirtualizationError(
+                    f'BIOS máy tính chưa bật ảo hóa CPU (VT-x / AMD SVM) ({detail or "cài đặt BIOS"}). '
+                    'Đây là cài đặt phần cứng máy tính, không phải lỗi VietDroid — xem hướng dẫn bật BIOS tại vietdroid.com/va-loi/windows/loi-ao-hoa-whpx/.',
+                    kind='bios_disabled',
                 )
-            raise RuntimeError(
-                'Máy cần hỗ trợ tăng tốc ảo hóa (BIOS VT-x/SVM + Windows Hypervisor Platform). '
-                'Xem hướng dẫn xử lý tại vietdroid.com/va-loi/windows/loi-ao-hoa-whpx/.'
+            raise VirtualizationError(
+                'Windows chưa bật xong ảo hóa phần cứng (WHPX / Google AEHD) — đây là cài đặt của Windows, không phải lỗi VietDroid. '
+                'Bấm "⚡ Bật ảo hóa tự động" ở thanh thông báo phía trên rồi bấm Restart Windows 1 lần (không bấm Shut down), hoặc xem vietdroid.com/va-loi/windows/loi-ao-hoa-whpx/.',
+                kind='whpx_missing',
             )
 
         proxy_url = None
@@ -1170,12 +1621,15 @@ class Android:
                 self.active_fingerprint = f'vietdroid/{product}/{device_tag}:{release}/{build_id}/{self.build_key}:user/dev-keys'
                 boot_properties['ro.build.fingerprint'] = self.active_fingerprint
             boot_image = None
+            self._ramdisk_patched = False
             if boot_properties:
                 try:
                     boot_image = profile_ramdisk(image_root / 'ramdisk.img', DATA / 'model-ramdisks', boot_properties)
+                    self._ramdisk_patched = boot_image is not None
                 except ValueError:
-                    if self.is_tv:
+                    if self.is_tv or self.api_level != DEFAULT_API_LEVEL:
                         boot_image = None
+                        self._ramdisk_patched = False
                         self.active_fingerprint = None
                     else:
                         raise
@@ -1222,8 +1676,8 @@ class Android:
                     try:
                         radio_disk = system_with_imei(image_root / 'system.img', cache_dir, self.radio.imei)
                     except ValueError:
-                        if self.image_abi == 'arm64-v8a' or self.root_mode:
-                            # ARM64 and google_apis root images use a distinct radio HAL layout.
+                        if self.image_abi == 'arm64-v8a' or self.root_mode or self.api_level != DEFAULT_API_LEVEL:
+                            # ARM64, google_apis root, and Android 16+ images use a distinct radio HAL layout.
                             radio_disk = None
                         else:
                             raise
@@ -1377,10 +1831,11 @@ class Android:
             self.engine_alias = None
 
     def configure(self, profile, graphics):
+        self._check_avd_api_conflict()
         if self.avd_home == AVDS:
             self.device_dir.mkdir(parents=True, exist_ok=True)
         else:
-            directory, _, marker = external_storage(self.index, self.avd_home)
+            directory, _, marker = external_storage(self.index, self.avd_home, self.api_level)
             if not directory.is_dir() or not owns_storage(marker, self.build_key):
                 raise OSError(f'Không tìm thấy dữ liệu của {self.name} tại {self.avd_home}.')
         model = DEVICE_MODELS[self.model_id]
@@ -1402,6 +1857,7 @@ class Android:
             'google_tv': ('google-tv', 'Google TV'),
             'root': ('google_apis', 'Google APIs'),
             'playstore': ('google_apis_playstore', 'Google Play'),
+            'playstore_36': ('google_apis_playstore', 'Google Play'),
         }
         tag_id, tag_display = tag_map[self.image_mode]
         data_size = f'{self.storage_gb}G'
@@ -1429,7 +1885,7 @@ class Android:
             previous = set()
         write_config(config_path, config)
         write_config(self.avd_home / f'{self.device}.ini',
-                     {'avd.ini.encoding': 'UTF-8', 'path': self.device_dir, 'target': 'android-34'})
+                     {'avd.ini.encoding': 'UTF-8', 'path': self.device_dir, 'target': f'android-{self.api_level}'})
         tracked = {**hardware, 'image.sysdir.1': self.image_dir, 'tag.id': config['tag.id']}
         return any(f'{key}={value}' not in previous for key, value in tracked.items())
 
@@ -1459,31 +1915,35 @@ class Android:
         if code or output != '1':
             return 'starting'
         code, state = self.command('shell', 'am', 'get-started-user-state', '0')
-        if code or state != 'RUNNING_UNLOCKED':
+        if code or 'RUNNING_UNLOCKED' not in state:
             return 'starting'
+        strict_identity = (self.api_level == DEFAULT_API_LEVEL) and self._ramdisk_patched and not self.is_tv
         if self.report_model:
             code, model = self.command('shell', 'getprop', 'ro.product.model')
             if code:
                 return 'starting'
-            if model != DEVICE_MODELS[self.model_id].android_model:
+            expected_model = DEVICE_MODELS[self.model_id].android_model
+            if strict_identity and model != expected_model:
                 return 'model_mismatch'
+            target_dev_name = model if (not strict_identity and model) else expected_model
             code, device_name = self.command('shell', 'settings', 'get', 'global', 'device_name')
             if code:
                 return 'starting'
             if not device_name or device_name == 'null' or device_name.startswith('sdk_gphone'):
-                code, _ = self.command('shell', f'settings put global device_name {shlex.quote(model)}')
-                if code:
-                    return 'device_name_error'
-                code, device_name = self.command('shell', 'settings', 'get', 'global', 'device_name')
-                if code or device_name != model:
-                    return 'device_name_error'
-        if self.active_fingerprint:
+                code, _ = self.command('shell', f'settings put global device_name {shlex.quote(target_dev_name)}')
+                if strict_identity:
+                    if code:
+                        return 'device_name_error'
+                    code, device_name = self.command('shell', 'settings', 'get', 'global', 'device_name')
+                    if code or device_name != target_dev_name:
+                        return 'device_name_error'
+        if strict_identity and self.active_fingerprint:
             code, fingerprint = self.command('shell', 'getprop', 'ro.build.fingerprint')
             if code:
                 return 'starting'
             if fingerprint != self.active_fingerprint:
                 return 'fingerprint_mismatch'
-        if self.guest_serial:
+        if strict_identity and self.guest_serial:
             code, serial = self.command('shell', 'getprop', 'ro.serialno')
             if code:
                 return 'starting'
@@ -1492,7 +1952,11 @@ class Android:
         focus = self.focused_window()
         if 'Application Not Responding' in focus:
             return 'waiting'
-        if not focus or 'FallbackHome' in focus or 'mCurrentFocus=null' in focus:
+        has_real_window = (
+            'mCurrentFocus=Window{' in focus
+            or 'mFocusedApp=ActivityRecord{' in focus
+        )
+        if not has_real_window or 'FallbackHome' in focus:
             return 'starting'
         if self.radio and not self.radio_marker.is_file():
             write_text(self.radio_marker, '')
@@ -1522,7 +1986,10 @@ class Android:
             self.command('shell', 'settings', 'put', 'global', 'auto_time_zone', '1', timeout=4)
 
     def focused_window(self):
-        code, output = self.command('shell', 'dumpsys window | grep mCurrentFocus')
+        code, output = self.command('shell', 'dumpsys window displays | grep -E "mCurrentFocus|mFocusedApp"', timeout=6)
+        if code == 0 and output:
+            return output
+        code, output = self.command('shell', 'dumpsys window | grep mCurrentFocus', timeout=6)
         return output if code == 0 else ''
 
     def qemu_abort_logged(self):
@@ -1618,6 +2085,7 @@ class Android:
             self.process.wait(timeout=10)
 
     def stop(self):
+        self.stop_shaking()
         if not self.running:
             return
         for _ in range(6):
@@ -1641,6 +2109,7 @@ class Android:
         raise RuntimeError('Android vẫn đang chạy. Hãy đóng trực tiếp cửa sổ Android rồi thử lại.')
 
     def reap(self):
+        self.stop_shaking()
         release_port(self.port)
         self.remove_engine_alias()
         if self.proxy_bridge is not None:
@@ -1654,6 +2123,8 @@ class Android:
         self.abort_cleanup_attempted = False
         self.booted = False
         self.eco_mode = False
+        self.always_on_top = False
+        self._ramdisk_patched = False
         self.last_ram_clean = 0.0
         self.awaiting_ui = False
         self.window_centered = False
@@ -1728,6 +2199,67 @@ class Android:
             # Keep re-checking for 4.5s after first visible size in case Qt Emulator resizes/repositions itself
             if now - getattr(self, '_centered_at', now) >= 4.5 or self.booted:
                 self.window_centered = True
+
+    def _emulator_sibling_toolbars(self, main_hwnd):
+        """Find visible Qt side toolbar windows belonging to the same emulator PID."""
+        if not IS_WINDOWS or not main_hwnd:
+            return []
+        main_pid = wintypes.DWORD(0)
+        USER32.GetWindowThreadProcessId(main_hwnd, ctypes.byref(main_pid))
+        if not main_pid.value:
+            return []
+        main_val = getattr(main_hwnd, 'value', main_hwnd) or 0
+        main_rc = wintypes.RECT()
+        if not USER32.GetWindowRect(main_hwnd, ctypes.byref(main_rc)):
+            return []
+        found = []
+
+        def _cb(hwnd, _lp):
+            hval = getattr(hwnd, 'value', hwnd) or 0
+            if hval == main_val or not USER32.IsWindowVisible(hwnd) or USER32.IsIconic(hwnd):
+                return True
+            pid = wintypes.DWORD(0)
+            USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value != main_pid.value:
+                return True
+            rc = wintypes.RECT()
+            if not USER32.GetWindowRect(hwnd, ctypes.byref(rc)):
+                return True
+            w = int(rc.right - rc.left)
+            h = int(rc.bottom - rc.top)
+            if 26 <= w <= 110 and h >= 180 and h > w * 2.2:
+                if (main_rc.right - 24) <= rc.left <= (main_rc.right + 48):
+                    found.append(wintypes.HWND(hval))
+            return True
+
+        with contextlib.suppress(Exception):
+            USER32.EnumWindows(_ENUM_WIN_PROC(_cb), 0)
+        return found
+
+    def set_always_on_top(self, enabled):
+        """Pin or unpin this Android Emulator window (and its right toolbar) always on top."""
+        if not IS_WINDOWS:
+            raise RuntimeError('Ghim cửa sổ trên cùng (On-Top) hiện mới hỗ trợ trên Windows.')
+        if not self.running:
+            raise RuntimeError('Hãy khởi động máy ảo trước khi ghim trên cùng.')
+        win = self.window_handle()
+        if not win:
+            raise RuntimeError('Chưa tìm thấy cửa sổ máy ảo — hãy chờ thêm vài giây.')
+        enabled = bool(enabled)
+        hwnd_after = wintypes.HWND(-1 if enabled else -2)  # HWND_TOPMOST / HWND_NOTOPMOST
+        flags = 0x0013  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+        ok = bool(USER32.SetWindowPos(win, hwnd_after, 0, 0, 0, 0, flags))
+        if not ok:
+            raise RuntimeError('Không thể thay đổi trạng thái ghim trên cùng của cửa sổ máy ảo.')
+        for tb in self._emulator_sibling_toolbars(win):
+            with contextlib.suppress(Exception):
+                USER32.SetWindowPos(tb, hwnd_after, 0, 0, 0, 0, flags)
+        self.always_on_top = enabled
+        msg = 'Đã ghim máy ảo luôn nằm trên cùng (On-Top).' if enabled else 'Đã bỏ ghim máy ảo trên cùng.'
+        return enabled, msg
+
+    def toggle_always_on_top(self):
+        return self.set_always_on_top(not self.always_on_top)
 
     def reveal_window(self):
         if IS_WINDOWS:
@@ -1829,11 +2361,13 @@ class Android:
                 files_to_pack.append((fpath, f'avd/{rel}', sz))
                 total_bytes += sz
 
+        backup_settings = dict(self.settings())
+        backup_settings['api_level'] = self.api_level
         manifest = {
             'format': 'vietdroid-backup-v1',
             'app_version': APP_VERSION,
             'exported_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
-            'settings': self.settings(),
+            'settings': backup_settings,
         }
         done_bytes = 0
         try:
@@ -1878,6 +2412,11 @@ def read_backup_manifest(backup_path):
         raise RuntimeError(f'Không đọc được tệp sao lưu: {exc}') from exc
     if not isinstance(data, dict) or data.get('format') != 'vietdroid-backup-v1' or not isinstance(data.get('settings'), dict):
         raise RuntimeError('Định dạng bản sao lưu không hợp lệ hoặc bị hỏng.')
+    raw_api = data['settings'].get('api_level', DEFAULT_API_LEVEL)
+    try:
+        normalize_api_level(raw_api, strict=True)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
     return data
 
 
@@ -2003,6 +2542,7 @@ class PendingDeletion(NamedTuple):
     name: str
     home: Path
     key: Optional[str]
+    api_level: int = DEFAULT_API_LEVEL
 
 
 def load_machines(sdk):
@@ -2039,14 +2579,15 @@ def load_machines(sdk):
         location = deleting_storage.get(str(index), {})
         home = storage_home(location.get('avd_home'))
         key = location.get('key')
+        del_api = normalize_api_level(location.get('api_level', DEFAULT_API_LEVEL))
         if home != AVDS and (not isinstance(key, str) or not re.fullmatch(r'[0-9a-f]{16}', key)):
             raise ValueError('Thông tin nơi lưu của máy đã xóa không hợp lệ.')
-        pending[index] = PendingDeletion(name, home, key)
+        pending[index] = PendingDeletion(name, home, key, del_api)
     return machines, max(next_index, max(indices.union(deleting), default=0) + 1), pending
 
 
 def purge_machine(index, pending):
-    device = f'VietDroid_Android14_{index}'
+    device = avd_device_name(index, pending.api_level)
     paths = (DATA / 'logs' / f'May-{index}.log', DATA / 'radio-images' / device)
     if pending.home == AVDS:
         paths += (AVDS / f'{device}.avd', AVDS / f'{device}.ini')
@@ -2055,7 +2596,7 @@ def purge_machine(index, pending):
         if path.resolve() != root / path.relative_to(DATA):
             raise ValueError('Tệp dữ liệu máy đang trỏ ra ngoài thư mục VietDroid.')
     if pending.home != AVDS:
-        directory, descriptor, marker = external_storage(index, pending.home)
+        directory, descriptor, marker = external_storage(index, pending.home, pending.api_level)
         if owns_storage(marker, pending.key):
             paths += (descriptor, directory, marker)
         elif any(path.exists() for path in (directory, descriptor, marker)):
@@ -2317,7 +2858,9 @@ class Window:
         self.update_prompted_version = None
         self.pending_update_installer = None
         self.create_category = 'phone'
+        self.create_api_level = DEFAULT_API_LEVEL
         self.category_buttons = {}
+        self.api_buttons = {}
         self.uninstaller = self.find_uninstaller()
         self.analytics = AppAnalytics(DATA, APP_VERSION)
         self.work = ThreadPoolExecutor(max_workers=12)
@@ -2655,6 +3198,20 @@ class Window:
             )
             btn.pack(side='left', padx=(0, 5))
             self.category_buttons[cat_key] = btn
+        self.api_row = tk.Frame(self.create_panel, bg=CARD)
+        self.api_row.pack(side='top', fill='x', pady=(0, 6))
+        self.label(self.api_row, 'Android', 10, MUTED).pack(side='left', padx=(0, 7))
+        for api_val, api_txt in ((34, 'Android 14 · API 34 (Mặc định)'), (36, 'Android 16 · API 36 (Mới)')):
+            abtn = ttk.Button(
+                self.api_row, text=api_txt,
+                style='CategoryActive.TButton' if api_val == self.create_api_level else 'Category.TButton',
+                command=lambda lvl=api_val: self.select_create_api(lvl),
+                cursor='hand2',
+            )
+            abtn.pack(side='left', padx=(0, 5))
+            self.api_buttons[api_val] = abtn
+        self.api_status_label = self.label(self.api_row, '', 9, MUTED)
+        self.api_status_label.pack(side='left', padx=(6, 0))
         search_row = tk.Frame(self.create_panel, bg=CARD)
         search_row.pack(side='top', fill='x', pady=(0, 6))
         self.label(search_row, 'Tìm mẫu', 10, MUTED).pack(side='left', padx=(0, 7))
@@ -3113,7 +3670,7 @@ class Window:
         if machine.proxy_mode != 'none' and machine.proxy_address:
             extra_tags.append(f'Proxy {machine.proxy_mode.upper()}')
         tag_suffix = (' · ' + ' · '.join(extra_tags)) if extra_tags else ''
-        self.specs.configure(text=f'{machine.allocated_cores(profile)} nhân CPU · {memory} MB RAM{snapshot}{max_note}\n'
+        self.specs.configure(text=f'{machine.api_label} · {machine.allocated_cores(profile)} nhân CPU · {memory} MB RAM{snapshot}{max_note}\n'
                                   f'{display.width} × {display.height} · {display.density} dpi · {display.refresh_rate} Hz{gpu_note}\n'
                                   f'Mạng ảo · {modem}{weak_note}{tag_suffix}')
 
@@ -3142,10 +3699,31 @@ class Window:
             self.specs.configure(text='')
         self.refresh()
 
+    def select_create_api(self, api_level):
+        if self.create_category in ('android_tv', 'google_tv'):
+            api_level = DEFAULT_API_LEVEL
+        self.create_api_level = normalize_api_level(api_level)
+        for lvl, btn in self.api_buttons.items():
+            btn.configure(style='CategoryActive.TButton' if lvl == self.create_api_level else 'Category.TButton')
+        if self.create_api_level == 36:
+            has_36 = Android(self.sdk, settings={'api_level': 36}).installed
+            self.api_status_label.configure(
+                text='Đã có sẵn trên máy' if has_36 else 'Chưa có — sẽ tải ~1.8 GB'
+            )
+        else:
+            self.api_status_label.configure(text='')
+
     def select_create_category(self, category):
         self.create_category = category
         for cat_key, btn in self.category_buttons.items():
             btn.configure(style='CategoryActive.TButton' if cat_key == category else 'Category.TButton')
+        if category in ('android_tv', 'google_tv'):
+            self.create_api_level = DEFAULT_API_LEVEL
+            self.api_row.pack_forget()
+        else:
+            if not self.api_row.winfo_ismapped():
+                self.api_row.pack(side='top', fill='x', pady=(0, 6), before=self.model_search_entry.master)
+            self.select_create_api(self.create_api_level)
         self.model_search.set('')
         self.filter_models()
         target = CATEGORY_DEFAULT_MODEL.get(category, DEFAULT_MODEL)
@@ -3161,6 +3739,7 @@ class Window:
             self.cancel_rename()
             self.clear_notice()
             self.creating_machine = True
+            self.create_api_level = DEFAULT_API_LEVEL
             self.machine_table.pack_forget()
             default = default_new_avds_dir()
             self.create_location.set(str(default))
@@ -3235,7 +3814,9 @@ class Window:
         except (OSError, ValueError) as error:
             self.notice.configure(text=f'Chưa tạo được máy Android. {error}')
             return
-        settings = {'model': model_id, 'report_model': True, 'guest_serial': 'VD' + uuid4().hex[:16].upper(),
+        chosen_api = DEFAULT_API_LEVEL if DEVICE_MODELS[model_id].category in ('android_tv', 'google_tv') else self.create_api_level
+        settings = {'model': model_id, 'api_level': chosen_api, 'report_model': True,
+                    'guest_serial': 'VD' + uuid4().hex[:16].upper(),
                     'build_key': uuid4().hex[:16], 'radio': radio._asdict(), 'avd_home': str(home)}
         machine = Android(self.sdk, index, settings)
         used_names = {entry.name.casefold() for entry in self.machines}
@@ -3298,7 +3879,7 @@ class Window:
         machine = self.delete_candidate
         position = self.machines.index(machine)
         self.machines.pop(position)
-        self.deleting[machine.index] = PendingDeletion(machine.name, machine.avd_home, machine.build_key)
+        self.deleting[machine.index] = PendingDeletion(machine.name, machine.avd_home, machine.build_key, machine.api_level)
         try:
             self.save_machines()
         except OSError as error:
@@ -3375,6 +3956,10 @@ class Window:
         machine = self.selected
         if not machine or machine.running or machine.busy:
             return
+        if machine.api_level != DEFAULT_API_LEVEL or machine.is_tv:
+            self.root_var.set(False)
+            self.notice.configure(text='Root hiện chỉ hỗ trợ Android 14 (Điện thoại / Tablet).')
+            return
         self.save_options()
         if machine.root_mode:
             self.notice.configure(
@@ -3430,7 +4015,7 @@ class Window:
         machine.profile = self.profile.get()
         machine.graphics = self.graphics.get()
         machine.audio = self.sound.get()
-        machine.root_mode = bool(self.root_var.get())
+        machine.root_mode = bool(self.root_var.get()) and machine.api_level == DEFAULT_API_LEVEL and not machine.is_tv
         machine.proxy_mode = PROXY_MODES.get(self.proxy_mode_box.get(), 'none')
         machine.proxy_address = self.proxy_addr_var.get().strip()
         self.update_graphics_label()
@@ -3447,8 +4032,15 @@ class Window:
         deleting_names = {str(index): entry.name for index, entry in self.deleting.items() if entry.name != f'Máy {index}'}
         if deleting_names:
             data['deleting_names'] = deleting_names
-        deleting_storage = {str(index): {'avd_home': str(entry.home), 'key': entry.key}
-                            for index, entry in self.deleting.items() if entry.home != AVDS}
+        deleting_storage = {
+            str(index): {
+                'avd_home': str(entry.home),
+                'key': entry.key,
+                **({'api_level': entry.api_level} if entry.api_level != DEFAULT_API_LEVEL else {}),
+            }
+            for index, entry in self.deleting.items()
+            if entry.home != AVDS or entry.api_level != DEFAULT_API_LEVEL
+        }
         if deleting_storage:
             data['deleting_storage'] = deleting_storage
         write_text(MACHINES, json.dumps(data, ensure_ascii=False, indent=2))
@@ -3494,6 +4086,9 @@ class Window:
             elif machine.image_mode == 'google_tv':
                 title = 'Chưa cài gói Google TV 14'
                 message = 'Bấm Cài Google TV để tự động tải ảnh Google TV 14 chính chủ từ Google.'
+            elif machine.image_mode == 'playstore_36':
+                title = 'Chưa cài gói Android 16'
+                message = 'Bấm Cài Android 16 để tự động tải ảnh Android 16 Google Play (~1.8 GB) chính chủ từ Google.'
             elif machine.root_mode:
                 title = 'Chưa cài gói Android 14 Root'
                 message = 'Bấm Cài gói Root để tự động tải ảnh Android 14 Google APIs (~1.5 GB, có sẵn adb root & su).'
@@ -3529,6 +4124,8 @@ class Window:
                 start_text = 'Cài Android TV'
             elif machine and machine.image_mode == 'google_tv':
                 start_text = 'Cài Google TV'
+            elif machine and machine.image_mode == 'playstore_36':
+                start_text = 'Cài Android 16'
             elif machine and machine.root_mode:
                 start_text = 'Cài gói Root'
             else:
@@ -3548,7 +4145,7 @@ class Window:
         if self.play_button.cget('text') != play_text:
             self.play_button.configure(text=play_text)
         for button, active in (
-            (self.audio, editable), (self.root_check, editable and machine and not machine.is_tv),
+            (self.audio, editable), (self.root_check, editable and machine and not machine.is_tv and machine.api_level == DEFAULT_API_LEVEL),
             (self.proxy_test_button, proxy_active and self.proxy_test_job is None),
             (self.sdk_button, can_change_sdk), (self.new_button, can_switch_machine),
             (self.confirm_create, self.creating_machine and can_switch_machine),
@@ -3721,6 +4318,9 @@ class Window:
             probe_model = CATEGORY_DEFAULT_MODEL[mode]
             if Android(self.sdk, settings={'model': probe_model}).installed:
                 return
+        elif mode == 'playstore_36':
+            if Android(self.sdk, settings={'api_level': 36}).installed:
+                return
         else:
             probe_settings = {'root_mode': True} if mode == 'root' else None
             if Android(self.sdk, settings=probe_settings).installed:
@@ -3733,6 +4333,7 @@ class Window:
             'google_tv': 'Google TV 14',
             'root': 'Android 14 Root',
             'playstore': 'Android 14',
+            'playstore_36': 'Android 16',
         }
         pkg_title = mode_titles[mode]
         self.sdk_install_state = (f'Đang chuẩn bị cài {pkg_title}', 'Đang kết nối máy chủ Google Android SDK…', 0.02)
@@ -3745,6 +4346,8 @@ class Window:
         self.analytics.track('android_setup_start', automatic=automatic, root_mode=(mode == 'root'), image_mode=mode)
         if automatic:
             self.notice.configure(text='Máy chưa có Android 14. VietDroid đang tự động tải và cài đặt (~2 GB)…')
+        elif mode == 'playstore_36':
+            self.notice.configure(text='Đang tải gói Android 16 Google Play (~1.8 GB) chính chủ từ máy chủ Google…')
         elif mode == 'root':
             self.notice.configure(text='Đang tải gói Android 14 Root (Google APIs ~1.5 GB) từ máy chủ Google…')
         elif mode in ('android_tv', 'google_tv'):
@@ -3762,11 +4365,11 @@ class Window:
             try:
                 installed_sdk = future.result()
             except SetupCancelled:
-                self.notice.configure(text='Đã tạm dừng tải Android 14. Bấm Cài Android 14 để tải tiếp phần còn lại.')
+                self.notice.configure(text=f'Đã tạm dừng tải {pkg_title}. Bấm Cài {pkg_title} để tải tiếp phần còn lại.')
             except Exception as error:
-                self.notice.configure(text=f'Chưa cài được Android 14: {error}')
+                self.notice.configure(text=f'Chưa cài được {pkg_title}: {error}')
                 if not self.closing:
-                    messagebox.showwarning('VietDroid', f'Chưa cài được Android 14.\n\n{error}', parent=self.root)
+                    messagebox.showwarning('VietDroid', f'Chưa cài được {pkg_title}.\n\n{error}', parent=self.root)
             else:
                 self.sdk = Path(installed_sdk)
                 for entry in self.machines:
@@ -3779,10 +4382,10 @@ class Window:
                 accel_code, accel_out = probe.run([probe.emulator, '-accel-check'], 10)
                 accel_ok = accel_code == 0 and '0' in [line.strip() for line in accel_out.splitlines()]
                 if accel_ok:
-                    status = ('Android 14 đã sẵn sàng', 'Bấm Khởi động để mở máy ảo Android.')
-                    self.notice.configure(text='Đã tự động tải và cài xong Android 14.')
+                    status = (f'{pkg_title} đã sẵn sàng', 'Bấm Khởi động để mở máy ảo Android.')
+                    self.notice.configure(text=f'Đã tự động tải và cài xong {pkg_title}.')
                 elif IS_MACOS:
-                    status = ('Đã cài Android 14', 'Android Emulator báo máy Mac này chưa sẵn sàng tăng tốc ảo hóa.')
+                    status = (f'Đã cài {pkg_title}', 'Android Emulator báo máy Mac này chưa sẵn sàng tăng tốc ảo hóa.')
                     self.notice.configure(text='Đã cài Android 14 nhưng kiểm tra Hypervisor.framework chưa đạt.')
                 elif IS_LINUX:
                     status = ('Đã cài Android 14', 'Hãy bật KVM (/dev/kvm) và chạy: sudo usermod -aG kvm $USER rồi đăng nhập lại.')

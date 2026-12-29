@@ -115,7 +115,7 @@ VIETDROID CHO MACOS - HUONG DAN CAI DAT NHANH
    - Cach A: Vao Cai dat he thong (System Settings) -> Quyen rieng tu & Bao mat (Privacy & Security) -> keo xuong bam "Van mo" (Open Anyway).
    - Cach B: Mo Terminal va chay 1 dong:
      xattr -cr /Applications/VietDroid.app
-3. Sau khi mo VietDroid, bam "Cai Android 14" de ung dung tu dong tai va cai Android 14 goc tu may chu Google.
+3. Sau khi mo VietDroid, ung dung se tu dong tai va cai dat Android 14 & 16 goc tu may chu Google.
 
 Trang chu chinh thuc: https://vietdroid.com
 Ban quyen: © 2026 Vietdroid.com

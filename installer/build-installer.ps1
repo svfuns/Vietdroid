@@ -1,6 +1,6 @@
 ﻿param(
     [string]$Version = '',
-    [string]$Notes = 'Phiên bản đầu tiên với 100 mẫu máy Android, tự động tối ưu máy yếu (2 GB + Snapshot), tự động tải Android 14 và tự động cập nhật.',
+    [string]$Notes = 'VietDroid hỗ trợ máy ảo Android 14 & 16, 122 dòng máy Điện thoại/Tablet/TV, giao diện Liquid Glass, điều khiển nhanh và lắc điện thoại.',
     [switch]$SkipSign
 )
 
@@ -99,6 +99,10 @@ try {
         --version-file $VersionFile `
         --hidden-import liquid_glass_ui `
         --hidden-import keymapper `
+        --hidden-import PIL `
+        --hidden-import PIL.Image `
+        --hidden-import PIL.ImageDraw `
+        --hidden-import PIL.ImageTk `
         --collect-all webview `
         --collect-all clr_loader `
         --collect-all pythonnet `

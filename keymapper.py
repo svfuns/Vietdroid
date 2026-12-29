@@ -17,6 +17,15 @@ try:
 except Exception:
     tk = None
 
+try:
+    from PIL import Image, ImageDraw, ImageTk
+    _PIL_RESAMPLE = getattr(getattr(Image, 'Resampling', Image), 'LANCZOS', Image.BICUBIC)
+    PIL_AVAILABLE = True
+except Exception:
+    Image = ImageDraw = ImageTk = None
+    _PIL_RESAMPLE = None
+    PIL_AVAILABLE = False
+
 IS_WINDOWS = sys.platform == 'win32'
 
 if IS_WINDOWS:
@@ -24,12 +33,27 @@ if IS_WINDOWS:
 
     USER32 = ctypes.WinDLL('user32')
     GWL_EXSTYLE = -20
+    GW_HWNDPREV = 3
+    SWP_NOSIZE = 0x0001
+    SWP_NOMOVE = 0x0002
+    SWP_NOACTIVATE = 0x0010
     WS_EX_LAYERED = 0x00080000
     WS_EX_TRANSPARENT = 0x00000020
     WS_EX_NOACTIVATE = 0x08000000
     WS_EX_TOOLWINDOW = 0x00000080
+
+    class _MONITORINFO(ctypes.Structure):
+        _fields_ = [
+            ('cbSize', wintypes.DWORD),
+            ('rcMonitor', wintypes.RECT),
+            ('rcWork', wintypes.RECT),
+            ('dwFlags', wintypes.DWORD),
+        ]
+
+    _ENUM_WINDOWS_PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 else:
     USER32 = None
+    _ENUM_WINDOWS_PROC = None
 
 
 # Virtual-key codes on Windows for fast non-hook polling (AV-safe)
@@ -394,6 +418,115 @@ class ConsoleTouchEngine:
             self.connected_port = None
 
 
+def _hwnd_int(hwnd):
+    if not hwnd:
+        return 0
+    val = getattr(hwnd, 'value', hwnd)
+    try:
+        return int(val or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _emulator_window_rect(hwnd):
+    """Return outer window rect (left, top, right, bottom) of a visible non-minimized window."""
+    h_int = _hwnd_int(hwnd)
+    if not IS_WINDOWS or not h_int:
+        return None
+    h = wintypes.HWND(h_int)
+    if not USER32.IsWindow(h) or not USER32.IsWindowVisible(h):
+        return None
+    if USER32.IsIconic(h):
+        return None
+    rc = wintypes.RECT()
+    if not USER32.GetWindowRect(h, ctypes.byref(rc)):
+        return None
+    if (rc.right - rc.left) < 120 or (rc.bottom - rc.top) < 120:
+        return None
+    return int(rc.left), int(rc.top), int(rc.right), int(rc.bottom)
+
+
+def _find_emulator_toolbar_rect(main_hwnd, main_rect):
+    """Locate Google Android Emulator's right-side Qt toolbar window for the same PID.
+    Returns (left, top, right, bottom, toolbar_hwnd_int) or None.
+    """
+    main_int = _hwnd_int(main_hwnd)
+    if not IS_WINDOWS or not main_int or not main_rect:
+        return None
+    main_pid = wintypes.DWORD(0)
+    USER32.GetWindowThreadProcessId(wintypes.HWND(main_int), ctypes.byref(main_pid))
+    if not main_pid.value:
+        return None
+    ml, mt, mr, mb = main_rect
+    found = []
+
+    def _cb(hwnd, _lp):
+        cur_int = _hwnd_int(hwnd)
+        if cur_int == main_int or not USER32.IsWindowVisible(hwnd) or USER32.IsIconic(hwnd):
+            return True
+        pid = wintypes.DWORD(0)
+        USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value != main_pid.value:
+            return True
+        rc = wintypes.RECT()
+        if not USER32.GetWindowRect(hwnd, ctypes.byref(rc)):
+            return True
+        w = int(rc.right - rc.left)
+        h = int(rc.bottom - rc.top)
+        if 26 <= w <= 110 and h >= 200 and h > w * 2.5:
+            if (mr - 24) <= rc.left <= (mr + 48) and (mt - 60) <= rc.top <= mb:
+                found.append((int(rc.left), int(rc.top), int(rc.right), int(rc.bottom), cur_int))
+                return False
+        return True
+
+    with contextlib.suppress(Exception):
+        USER32.EnumWindows(_ENUM_WINDOWS_PROC(_cb), 0)
+    return found[0] if found else None
+
+
+def _monitor_work_rect(x, y):
+    if not IS_WINDOWS:
+        return 0, 0, 1920, 1040
+    with contextlib.suppress(Exception):
+        hmon = USER32.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 2)  # MONITOR_DEFAULTTONEAREST
+        if hmon:
+            mi = _MONITORINFO()
+            mi.cbSize = ctypes.sizeof(_MONITORINFO)
+            if USER32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                r = mi.rcWork
+                return int(r.left), int(r.top), int(r.right), int(r.bottom)
+    return 0, 0, 1920, 1040
+
+
+def _apply_dwm_glass_frame(hwnd_int, border_bgr=0x0078551E):
+    """Apply native Windows 11 rounded corners + crisp dark glass border color via DWM."""
+    if not IS_WINDOWS or not hwnd_int:
+        return
+    with contextlib.suppress(Exception):
+        dwmapi = ctypes.WinDLL('dwmapi')
+        pref = ctypes.c_int(2)  # DWMWCP_ROUND
+        dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd_int), 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        bcol = ctypes.c_uint(int(border_bgr))  # COLORREF 0x00BBGGRR
+        dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd_int), 34, ctypes.byref(bcol), ctypes.sizeof(bcol))
+
+
+def _place_above_in_zorder(dock_hwnd_int, target_hwnd_int):
+    """Keep dock_hwnd directly above target_hwnd in normal Z-order without stealing focus."""
+    if not IS_WINDOWS or not dock_hwnd_int or not target_hwnd_int:
+        return
+    with contextlib.suppress(Exception):
+        prev = _hwnd_int(USER32.GetWindow(wintypes.HWND(target_hwnd_int), GW_HWNDPREV))
+        if prev == dock_hwnd_int:
+            return
+        insert_after = wintypes.HWND(prev) if prev else wintypes.HWND(0)
+        USER32.SetWindowPos(
+            wintypes.HWND(dock_hwnd_int),
+            insert_after,
+            0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+
+
 def _emulator_screen_rect(hwnd):
     """Return visible Android display rectangle (x, y, w, h) inside the Emulator window."""
     if not IS_WINDOWS or not hwnd or not USER32.IsWindow(hwnd) or not USER32.IsWindowVisible(hwnd):
@@ -482,6 +615,24 @@ class MachineKeymapSession:
             self._ensure_overlay_thread()
         return True, 'Đã mở lớp phủ cài phím trực tiếp trên cửa sổ máy ảo!'
 
+    def close_and_disable(self):
+        with self.lock:
+            self.editing = False
+            self.manual_enabled = False
+            self.edit_grace_until = 0.0
+            self.touch.release_all()
+            self._wasd_active = False
+            self._wasd_vec = (0.0, 0.0)
+            self._key_slots.clear()
+        return True, 'Đã đóng và tắt bàn phím chơi game.'
+
+    def toggle_editor(self):
+        with self.lock:
+            is_open_or_on = self.editing or (self.manual_enabled and self.profile is not None)
+        if is_open_or_on:
+            return self.close_and_disable()
+        return self.open_editor()
+
     def toggle_enabled(self):
         with self.lock:
             self.manual_enabled = not self.manual_enabled
@@ -548,8 +699,9 @@ class MachineKeymapSession:
                 time.sleep(0.15)
                 continue
             hwnd = self.machine.window_handle()
-            fg = USER32.GetForegroundWindow() if hwnd else 0
-            focused = bool(hwnd and fg == hwnd)
+            hwnd_int = _hwnd_int(hwnd)
+            fg = _hwnd_int(USER32.GetForegroundWindow()) if hwnd_int else 0
+            focused = bool(hwnd_int and fg == hwnd_int)
 
             if focused:
                 if self._edge_pressed('F1'):
@@ -558,11 +710,10 @@ class MachineKeymapSession:
                     with self.lock:
                         self.show_badges = not self.show_badges
                 if self._edge_pressed('F11'):
-                    with self.lock:
-                        if self.editing:
-                            self.editing = False
-                        else:
-                            self.open_editor()
+                    if self.editing:
+                        self.close_and_disable()
+                    else:
+                        self.open_editor()
 
             with self.lock:
                 prof = self.profile
@@ -640,13 +791,17 @@ class MachineKeymapSession:
         if not IS_WINDOWS:
             return
         with contextlib.suppress(Exception):
-            hwnd = USER32.GetParent(root.winfo_id()) or root.winfo_id()
-            style = USER32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            wid = _hwnd_int(root.winfo_id())
+            hwnd = _hwnd_int(USER32.GetParent(wintypes.HWND(wid))) if wid else 0
+            hwnd = hwnd or wid
+            if not hwnd:
+                return
+            style = USER32.GetWindowLongW(wintypes.HWND(hwnd), GWL_EXSTYLE)
             if click_through:
                 style = style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
             else:
                 style = (style | WS_EX_LAYERED | WS_EX_TOOLWINDOW) & ~(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)
-            USER32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+            USER32.SetWindowLongW(wintypes.HWND(hwnd), GWL_EXSTYLE, style)
 
     def _build_overlay_window(self, master):
         """Build a Toplevel overlay window inside the single shared Tk thread (prevents tcl86t.dll crashes)."""
@@ -659,10 +814,14 @@ class MachineKeymapSession:
         canvas = tk.Canvas(win, bg=self.CHROMA_KEY, highlightthickness=0, bd=0)
         canvas.pack(fill='both', expand=True)
 
-        # Top Liquid Glass Editor Toolbar (visible ONLY in Edit Mode)
+        # Top Liquid Glass Editor Toolbar (compact 2-row layout so buttons NEVER clip on narrow portrait phones)
         toolbar = tk.Frame(win, bg='#0f1c33', highlightbackground='#38bdf8', highlightthickness=1)
-        pkg_lbl = tk.Label(toolbar, text='Cài phím chơi game', bg='#0f1c33', fg='#7dd3fc', font=('Segoe UI', 9, 'bold'))
-        pkg_lbl.pack(side='left', padx=(8, 6))
+        tb_row1 = tk.Frame(toolbar, bg='#0f1c33')
+        tb_row1.pack(side='top', fill='x', padx=4, pady=(4, 2))
+        tb_row2 = tk.Frame(toolbar, bg='#0f1c33')
+        tb_row2.pack(side='top', fill='x', padx=4, pady=(0, 4))
+        pkg_lbl = tk.Label(tb_row2, text='Phím', bg='#0f1c33', fg='#7dd3fc', font=('Segoe UI', 8, 'bold'))
+        pkg_lbl.pack(side='left', padx=(2, 4))
 
         # Contextual Setup Bar (appears right below toolbar when a key or joystick is selected)
         setup_bar = tk.Frame(win, bg='#0c182c', highlightbackground='#34d399', highlightthickness=1)
@@ -751,10 +910,13 @@ class MachineKeymapSession:
             redraw(force=True)
 
         def close_editor():
-            with self.lock:
-                self.editing = False
-                state['selected'] = None
-                state['bind_dir'] = None
+            self.close_and_disable()
+            state['selected'] = None
+            state['bind_dir'] = None
+            toolbar.place_forget()
+            setup_bar.place_forget()
+            if win.state() != 'withdrawn':
+                win.withdraw()
             redraw(force=True)
 
         def delete_selected():
@@ -827,50 +989,61 @@ class MachineKeymapSession:
                 return
 
             if wasd is not None:
-                tk.Label(setup_bar, text='Di chuyển 4 hướng:', bg='#0c182c', fg='#6ee7b7', font=('Segoe UI', 8, 'bold')).pack(side='left', padx=(8, 4), pady=4)
+                sr1 = tk.Frame(setup_bar, bg='#0c182c')
+                sr1.pack(side='top', fill='x', padx=4, pady=(4, 2))
+                sr2 = tk.Frame(setup_bar, bg='#0c182c')
+                sr2.pack(side='top', fill='x', padx=4, pady=(0, 4))
                 for dkey, dlabel in (('up', 'Lên'), ('left', 'Trái'), ('down', 'Xuống'), ('right', 'Phải')):
                     val = _display_key(wasd.get(dkey, {'up': 'W', 'left': 'A', 'down': 'S', 'right': 'D'}[dkey]))
                     is_wait = bdir == dkey
-                    txt = f'{dlabel}: [Nhấn phím…]' if is_wait else f'{dlabel}: [{val}]'
+                    txt = f'{dlabel}:[?]' if is_wait else f'{dlabel}:{val}'
                     bg = '#0284c7' if is_wait else '#172b47'
                     tk.Button(
-                        setup_bar, text=txt, bg=bg, fg='#ffffff', activebackground='#0ea5e9', activeforeground='#ffffff',
-                        relief='flat', bd=0, padx=6, pady=2, font=('Segoe UI', 8, 'bold'), cursor='hand2',
+                        sr1, text=txt, bg=bg, fg='#ffffff', activebackground='#0ea5e9', activeforeground='#ffffff',
+                        relief='flat', bd=0, padx=5, pady=2, font=('Segoe UI', 8, 'bold'), cursor='hand2',
                         command=lambda dk=dkey: _select_wasd_dir(dk),
-                    ).pack(side='left', padx=2, pady=4)
-                tk.Button(setup_bar, text='WASD', command=lambda: set_wasd_preset('W', 'A', 'S', 'D'), **sub_btn).pack(side='left', padx=(6, 2), pady=4)
-                tk.Button(setup_bar, text='↑←↓→', command=lambda: set_wasd_preset('UP', 'LEFT', 'DOWN', 'RIGHT'), **sub_btn).pack(side='left', padx=2, pady=4)
-                tk.Button(setup_bar, text='Cỡ -', command=lambda: adjust_wasd_radius(-0.02), **sub_btn).pack(side='left', padx=(6, 1), pady=4)
-                tk.Button(setup_bar, text='+', command=lambda: adjust_wasd_radius(0.02), **sub_btn).pack(side='left', padx=(1, 4), pady=4)
-                tk.Button(setup_bar, text='✕ Xóa', command=delete_selected, bg='#7f1d1d', fg='#fecaca', activebackground='#b91c1c', activeforeground='#ffffff', relief='flat', bd=0, padx=6, pady=2, font=('Segoe UI', 8, 'bold'), cursor='hand2').pack(side='left', padx=(2, 8), pady=4)
+                    ).pack(side='left', padx=2)
+                tk.Button(sr2, text='WASD', command=lambda: set_wasd_preset('W', 'A', 'S', 'D'), **sub_btn).pack(side='left', padx=2)
+                tk.Button(sr2, text='↑←↓→', command=lambda: set_wasd_preset('UP', 'LEFT', 'DOWN', 'RIGHT'), **sub_btn).pack(side='left', padx=2)
+                tk.Button(sr2, text='Cỡ -', command=lambda: adjust_wasd_radius(-0.02), **sub_btn).pack(side='left', padx=(4, 1))
+                tk.Button(sr2, text='+', command=lambda: adjust_wasd_radius(0.02), **sub_btn).pack(side='left', padx=(1, 4))
+                tk.Button(sr2, text='✕ Xóa', command=delete_selected, bg='#7f1d1d', fg='#fecaca', activebackground='#b91c1c', activeforeground='#ffffff', relief='flat', bd=0, padx=6, pady=2, font=('Segoe UI', 8, 'bold'), cursor='hand2').pack(side='right', padx=2)
             elif item is not None:
+                sr1 = tk.Frame(setup_bar, bg='#0c182c')
+                sr1.pack(side='top', fill='x', padx=4, pady=(4, 2))
+                sr2 = tk.Frame(setup_bar, bg='#0c182c')
+                sr2.pack(side='top', fill='x', padx=4, pady=(0, 4))
                 kdisp = _display_key(item.get('key', '?'))
-                tk.Label(setup_bar, text=f'Phím: [{kdisp}] (gõ phím bất kỳ để đổi)', bg='#0c182c', fg='#7dd3fc', font=('Segoe UI', 8, 'bold')).pack(side='left', padx=(8, 6), pady=4)
+                tk.Label(sr1, text=f'Phím: [{kdisp}] (gõ phím để đổi)', bg='#0c182c', fg='#7dd3fc', font=('Segoe UI', 8, 'bold')).pack(side='left', padx=(4, 6))
                 is_tap = item.get('type') != 'swipe'
-                tk.Button(setup_bar, text='Chạm', bg='#0284c7' if is_tap else '#172b47', fg='#ffffff', relief='flat', bd=0, padx=6, pady=2, font=('Segoe UI', 8, 'bold'), cursor='hand2', command=lambda: set_key_action('tap')).pack(side='left', padx=2, pady=4)
-                for act, lbl in (('left', '← Vuốt Trái'), ('right', '→ Phải'), ('up', '↑ Lên'), ('down', '↓ Xuống')):
-                    tk.Button(setup_bar, text=lbl, command=lambda a=act: set_key_action(a), **sub_btn).pack(side='left', padx=2, pady=4)
-                tk.Button(setup_bar, text='✕ Xóa', command=delete_selected, bg='#7f1d1d', fg='#fecaca', activebackground='#b91c1c', activeforeground='#ffffff', relief='flat', bd=0, padx=6, pady=2, font=('Segoe UI', 8, 'bold'), cursor='hand2').pack(side='left', padx=(6, 8), pady=4)
+                tk.Button(sr1, text='Chạm', bg='#0284c7' if is_tap else '#172b47', fg='#ffffff', relief='flat', bd=0, padx=6, pady=2, font=('Segoe UI', 8, 'bold'), cursor='hand2', command=lambda: set_key_action('tap')).pack(side='left', padx=2)
+                tk.Button(sr1, text='✕ Xóa', command=delete_selected, bg='#7f1d1d', fg='#fecaca', activebackground='#b91c1c', activeforeground='#ffffff', relief='flat', bd=0, padx=6, pady=2, font=('Segoe UI', 8, 'bold'), cursor='hand2').pack(side='right', padx=2)
+                for act, lbl in (('left', '← Trái'), ('right', '→ Phải'), ('up', '↑ Lên'), ('down', '↓ Xuống')):
+                    tk.Button(sr2, text=lbl, command=lambda a=act: set_key_action(a), **sub_btn).pack(side='left', padx=2)
 
-            setup_bar.place(relx=0.5, y=42, anchor='n')
+            setup_bar.place(relx=0.5, y=68, anchor='n')
 
         def _select_wasd_dir(dkey):
             state['bind_dir'] = dkey
             refresh_setup_bar()
             win.focus_force()
 
-        tk.Button(toolbar, text='+ Chạm', command=add_tap, **btn_style).pack(side='left', padx=2, pady=4)
-        tk.Button(toolbar, text='+ Vuốt', command=add_swipe, **btn_style).pack(side='left', padx=2, pady=4)
-        tk.Button(toolbar, text='Di chuyển', command=toggle_wasd, **btn_style).pack(side='left', padx=2, pady=4)
-        tk.Button(toolbar, text='MOBA', command=lambda: apply_preset('moba'), **btn_style).pack(side='left', padx=2, pady=4)
-        tk.Button(toolbar, text='FPS', command=lambda: apply_preset('fps'), **btn_style).pack(side='left', padx=2, pady=4)
-        tk.Button(toolbar, text='RPG', command=lambda: apply_preset('rpg'), **btn_style).pack(side='left', padx=2, pady=4)
         tk.Button(
-            toolbar, text='✓ Lưu & Chơi', command=save_and_play,
+            tb_row1, text='✓ Lưu & Chơi', command=save_and_play,
             bg='#0284c7', fg='#ffffff', activebackground='#0ea5e9', activeforeground='#ffffff',
-            relief='flat', bd=0, padx=9, pady=3, font=('Segoe UI', 8, 'bold'), cursor='hand2',
-        ).pack(side='left', padx=(6, 2), pady=4)
-        tk.Button(toolbar, text='✕', command=close_editor, **btn_style).pack(side='left', padx=(2, 6), pady=4)
+            relief='flat', bd=0, padx=8, pady=3, font=('Segoe UI', 8, 'bold'), cursor='hand2',
+        ).pack(side='left', padx=2)
+        tk.Button(
+            tb_row1, text='✕ Tắt phím', command=close_editor,
+            bg='#991b1b', fg='#fee2e2', activebackground='#dc2626', activeforeground='#ffffff',
+            relief='flat', bd=0, padx=8, pady=3, font=('Segoe UI', 8, 'bold'), cursor='hand2',
+        ).pack(side='left', padx=2)
+        tk.Button(tb_row1, text='+ Chạm', command=add_tap, **btn_style).pack(side='left', padx=2)
+        tk.Button(tb_row1, text='+ Vuốt', command=add_swipe, **btn_style).pack(side='left', padx=2)
+        tk.Button(tb_row2, text='Di chuyển', command=toggle_wasd, **btn_style).pack(side='left', padx=2)
+        tk.Button(tb_row2, text='MOBA', command=lambda: apply_preset('moba'), **btn_style).pack(side='left', padx=2)
+        tk.Button(tb_row2, text='FPS', command=lambda: apply_preset('fps'), **btn_style).pack(side='left', padx=2)
+        tk.Button(tb_row2, text='RPG', command=lambda: apply_preset('rpg'), **btn_style).pack(side='left', padx=2)
 
         def on_canvas_down(event):
             if not self.editing or not self.profile:
@@ -1073,17 +1246,18 @@ class MachineKeymapSession:
                 cleanup()
                 return
             hwnd = self.machine.window_handle()
-            rect = _emulator_screen_rect(hwnd) if hwnd else None
+            hwnd_int = _hwnd_int(hwnd)
+            rect = _emulator_screen_rect(hwnd) if hwnd_int else None
             ov_hwnd = 0
             if IS_WINDOWS:
                 with contextlib.suppress(Exception):
-                    ov_hwnd = USER32.GetParent(win.winfo_id()) or win.winfo_id()
-            fg = USER32.GetForegroundWindow() if IS_WINDOWS else 0
+                    ov_hwnd = _hwnd_int(USER32.GetParent(win.winfo_id()) or win.winfo_id())
+            fg = _hwnd_int(USER32.GetForegroundWindow()) if IS_WINDOWS else 0
             with self.lock:
                 editing = self.editing
                 prof = self.profile
                 in_grace = time.monotonic() < self.edit_grace_until
-                is_focused = (not IS_WINDOWS) or (fg in (hwnd, ov_hwnd)) or (editing and in_grace)
+                is_focused = (not IS_WINDOWS) or (fg in (hwnd_int, ov_hwnd)) or (editing and in_grace)
                 visible = (
                     rect is not None
                     and is_focused
@@ -1106,7 +1280,8 @@ class MachineKeymapSession:
                 self._apply_click_through(win, click_through=not editing)
                 win.attributes('-alpha', 0.92 if editing else float((prof or {}).get('opacity', 0.75)))
                 if editing:
-                    pkg_lbl.configure(text=f'⌨ {pkg[-26:]}')
+                    short_pkg = pkg.split('.')[-1][:10] if pkg else 'Phím'
+                    pkg_lbl.configure(text=f'⌨ {short_pkg}')
                     toolbar.place(relx=0.5, y=6, anchor='n')
                     win.focus_force()
                 else:
@@ -1221,12 +1396,692 @@ class _TkOverlayHost:
 _OVERLAY_HOST = _TkOverlayHost()
 
 
-class KeymapManager:
-    """Registry holding one KeymapSession per running Android machine."""
+def _draw_aa_dock_image(w, h, header_h, btn_h, items, hover, shake_dx, shake_on, ontop_on, eco_on, km_active, ready, busy_set, flash_map):
+    """Render an ultra-crisp 4x-supersampled Dark Liquid Glass side dock image via Pillow (LANCZOS)."""
+    S = 4
+    W, H = w * S, h * S
+    # Use RGB base + RGBA draw mode so Pillow properly alpha-blends every translucent glass layer
+    img = Image.new('RGB', (W, H), (10, 21, 38))
+    d = ImageDraw.Draw(img, 'RGBA')
 
-    def __init__(self, data_dir):
+    # Smooth vertical deep Liquid Glass ocean-slate gradient
+    top_rgb = (15, 31, 56)
+    bot_rgb = (8, 17, 32)
+    steps = max(1, h)
+    for y in range(steps):
+        t = y / max(1, steps - 1)
+        r = int(top_rgb[0] + (bot_rgb[0] - top_rgb[0]) * t)
+        g = int(top_rgb[1] + (bot_rgb[1] - top_rgb[1]) * t)
+        b = int(top_rgb[2] + (bot_rgb[2] - top_rgb[2]) * t)
+        d.rectangle((0, y * S, W, (y + 1) * S), fill=(r, g, b, 255))
+
+    # Subtle cyan ambient glow near top
+    d.ellipse((-W * 0.4, -W * 0.6, W * 1.4, W * 1.2), fill=(56, 189, 248, 20))
+    # Crisp luminous top specular line & inner glass rim
+    d.rectangle((S, 0, W - S, S), fill=(186, 230, 253, 75))
+    d.rectangle((0, 0, W - 1, H - 1), outline=(56, 189, 248, 90), width=S)
+
+    # Modern top brand header (glowing cyan dot + crisp geometric V)
+    hh = header_h * S
+    cx_h = W // 2
+    cy_h = hh // 2
+    # Glowing status dot + sleek V mark
+    dot_r = int(2.6 * S)
+    d.ellipse((cx_h - int(9 * S) - dot_r, cy_h - dot_r, cx_h - int(9 * S) + dot_r, cy_h + dot_r), fill=(56, 189, 248, 240))
+    d.ellipse((cx_h - int(9 * S) - int(4.5 * S), cy_h - int(4.5 * S), cx_h - int(9 * S) + int(4.5 * S), cy_h + int(4.5 * S)), fill=(56, 189, 248, 60))
+    # Crisp geometric 'V' + 'D' strokes
+    vx = cx_h - int(1 * S)
+    vy0, vy1 = cy_h - int(4.2 * S), cy_h + int(4.2 * S)
+    lw_v = max(2, int(1.8 * S))
+    d.line([(vx - int(3.2 * S), vy0), (vx, vy1), (vx + int(3.2 * S), vy0)], fill=(224, 242, 254, 245), width=lw_v, joint='curve')
+    dx_d = cx_h + int(6.2 * S)
+    d.line([(dx_d, vy0), (dx_d, vy1)], fill=(125, 211, 252, 235), width=lw_v)
+    d.arc((dx_d - int(4.2 * S), vy0, dx_d + int(4.6 * S), vy1), start=270, end=90, fill=(125, 211, 252, 235), width=lw_v)
+    # Subtle glass separator under header
+    d.line([(int(7 * S), hh - S), (W - int(7 * S), hh - S)], fill=(148, 163, 184, 52), width=S)
+
+    pad_x = int(5 * S)
+    pad_y = int(3 * S)
+    rad = int(9 * S)
+    # Scale icon cleanly to dock width (Retina crisp on 100%, 125%, 150%, 200% DPI)
+    u = max(1.0, (w / 46.0)) * S
+    sw = max(2, int(round(1.9 * u)))
+
+    def _draw_icon(act, cx, cy, col, off_x=0):
+        x = cx + int(round(off_x * S))
+        y = cy
+        if act == 'shake':
+            # Modern sleek smartphone + curved dual vibration waves
+            pw, ph = int(5.4 * u), int(9.2 * u)
+            d.rounded_rectangle((x - pw, y - ph, x + pw, y + ph), radius=int(2.4 * u), outline=col, width=sw)
+            # Home bar at bottom of phone
+            d.line([(x - int(2.0 * u), y + int(6.2 * u)), (x + int(2.0 * u), y + int(6.2 * u))], fill=col, width=max(2, int(1.5 * u)))
+            # Left & right vibration arcs
+            d.arc((x - int(11.8 * u), y - int(5.8 * u), x - int(5.2 * u), y + int(5.8 * u)), start=125, end=235, fill=col, width=max(2, int(1.6 * u)))
+            d.arc((x - int(15.2 * u), y - int(8.2 * u), x - int(7.4 * u), y + int(8.2 * u)), start=132, end=228, fill=col, width=max(2, int(1.4 * u)))
+            d.arc((x + int(5.2 * u), y - int(5.8 * u), x + int(11.8 * u), y + int(5.8 * u)), start=-55, end=55, fill=col, width=max(2, int(1.6 * u)))
+            d.arc((x + int(7.4 * u), y - int(8.2 * u), x + int(15.2 * u), y + int(8.2 * u)), start=-48, end=48, fill=col, width=max(2, int(1.4 * u)))
+        elif act == 'ontop':
+            # Modern Lucide-style pushpin (Always on Top)
+            # Top cap + flared neck + horizontal base bar + needle
+            d.line([(x - int(4.6 * u), y - int(8.4 * u)), (x + int(4.6 * u), y - int(8.4 * u))], fill=col, width=sw)
+            d.polygon([
+                (x - int(3.2 * u), y - int(8.2 * u)),
+                (x + int(3.2 * u), y - int(8.2 * u)),
+                (x + int(4.6 * u), y - int(1.2 * u)),
+                (x + int(7.2 * u), y + int(1.4 * u)),
+                (x - int(7.2 * u), y + int(1.4 * u)),
+                (x - int(4.6 * u), y - int(1.2 * u)),
+            ], outline=col, width=max(2, int(1.7 * u)))
+            d.line([(x, y + int(1.4 * u)), (x, y + int(9.0 * u))], fill=col, width=sw)
+        elif act == 'keymap':
+            # Modern rounded keyboard
+            kw, kh = int(10.5 * u), int(6.6 * u)
+            d.rounded_rectangle((x - kw, y - kh, x + kw, y + kh), radius=int(2.4 * u), outline=col, width=sw)
+            kr = max(2, int(1.15 * u))
+            for kx in (-6.0, -2.0, 2.0, 6.0):
+                px = x + int(kx * u)
+                py = y - int(2.1 * u)
+                d.ellipse((px - kr, py - kr, px + kr, py + kr), fill=col)
+            d.line([(x - int(5.2 * u), y + int(2.6 * u)), (x + int(5.2 * u), y + int(2.6 * u))], fill=col, width=max(2, int(1.7 * u)))
+        elif act == 'clean_ram':
+            # Sleek 4-point sparkle + mini star
+            r_out = int(8.8 * u)
+            r_in = int(2.4 * u)
+            pts = [
+                (x, y - r_out), (x + r_in, y - r_in),
+                (x + r_out, y), (x + r_in, y + r_in),
+                (x, y + r_out), (x - r_in, y + r_in),
+                (x - r_out, y), (x - r_in, y - r_in),
+            ]
+            d.polygon(pts, outline=col, width=max(2, int(1.65 * u)))
+            sx, sy, sr = x + int(6.8 * u), y - int(6.8 * u), int(2.4 * u)
+            d.line([(sx, sy - sr), (sx, sy + sr)], fill=col, width=max(2, int(1.5 * u)))
+            d.line([(sx - sr, sy), (sx + sr, sy)], fill=col, width=max(2, int(1.5 * u)))
+        elif act == 'eco':
+            # Smooth anti-aliased crescent moon using alpha mask trick on local RGBA
+            ms = int(24 * u)
+            mimg = Image.new('RGBA', (ms, ms), (0, 0, 0, 0))
+            md = ImageDraw.Draw(mimg, 'RGBA')
+            mc = ms // 2
+            mr = int(8.2 * u)
+            md.ellipse((mc - mr, mc - mr, mc + mr, mc + mr), fill=col)
+            cr = int(7.4 * u)
+            md.ellipse((mc - cr + int(4.4 * u), mc - cr - int(2.6 * u), mc + cr + int(4.4 * u), mc + cr - int(2.6 * u)), fill=(0, 0, 0, 0))
+            img.paste(mimg, (x - mc, y - mc), mimg)
+        elif act == 'screenshot':
+            # Modern rounded camera with lens ring
+            cw, ch = int(9.8 * u), int(6.8 * u)
+            d.rounded_rectangle((x - cw, y - int(4.6 * u), x + cw, y + ch), radius=int(2.4 * u), outline=col, width=sw)
+            d.line([
+                (x - int(4.2 * u), y - int(4.6 * u)),
+                (x - int(2.4 * u), y - int(7.8 * u)),
+                (x + int(2.4 * u), y - int(7.8 * u)),
+                (x + int(4.2 * u), y - int(4.6 * u)),
+            ], fill=col, width=sw, joint='curve')
+            lr = int(3.5 * u)
+            d.ellipse((x - lr, y + int(1.1 * u) - lr, x + lr, y + int(1.1 * u) + lr), outline=col, width=max(2, int(1.7 * u)))
+        elif act == 'open_shots':
+            # Sleek rounded folder
+            fw, fh = int(9.5 * u), int(6.6 * u)
+            d.rounded_rectangle((x - fw, y - int(4.2 * u), x + fw, y + fh), radius=int(2.2 * u), outline=col, width=sw)
+            d.line([
+                (x - fw + int(1.2 * u), y - int(4.2 * u)),
+                (x - fw + int(2.4 * u), y - int(7.2 * u)),
+                (x - int(1.4 * u), y - int(7.2 * u)),
+                (x + int(0.8 * u), y - int(4.2 * u)),
+            ], fill=col, width=sw, joint='curve')
+        elif act == 'rotate':
+            # Crisp circular rotate arrow
+            rr = int(7.8 * u)
+            d.arc((x - rr, y - rr, x + rr, y + rr), start=35, end=315, fill=col, width=sw)
+            ax, ay = x + int(5.8 * u), y - int(5.4 * u)
+            d.polygon([
+                (ax + int(2.6 * u), ay - int(1.2 * u)),
+                (ax + int(1.4 * u), ay + int(4.4 * u)),
+                (ax - int(3.6 * u), ay + int(1.4 * u)),
+            ], fill=col)
+        elif act == 'back':
+            # Crisp modern Lucide chevron '<'
+            d.line([
+                (x + int(3.6 * u), y - int(6.8 * u)),
+                (x - int(3.8 * u), y),
+                (x + int(3.6 * u), y + int(6.8 * u)),
+            ], fill=col, width=max(2, int(2.2 * u)), joint='curve')
+        elif act == 'home':
+            # Crisp minimalist ring
+            hr = int(6.8 * u)
+            d.ellipse((x - hr, y - hr, x + hr, y + hr), outline=col, width=max(2, int(2.0 * u)))
+        elif act == 'recents':
+            # Crisp rounded square
+            sr = int(6.2 * u)
+            d.rounded_rectangle((x - sr, y - sr, x + sr, y + sr), radius=int(2.4 * u), outline=col, width=max(2, int(2.0 * u)))
+
+    for idx, (act, _label) in enumerate(items):
+        y0 = hh + idx * btn_h * S
+        y1 = y0 + btn_h * S
+        cx = W // 2
+        cy = (y0 + y1) // 2
+
+        can_click = ready or act in ('open_shots', 'keymap', 'ontop')
+        pill_fill = (255, 255, 255, 10)
+        pill_border = None
+        icon_col = (203, 213, 225, 240) if can_click else (100, 116, 139, 145)
+
+        if act == 'shake' and can_click:
+            if shake_on:
+                pill_fill = (14, 165, 233, 130)
+                pill_border = (125, 211, 252, 245)
+                icon_col = (255, 255, 255, 255)
+            else:
+                pill_fill = (14, 165, 233, 42)
+                pill_border = (56, 189, 248, 125)
+                icon_col = (125, 211, 252, 255)
+        elif act == 'ontop' and ontop_on:
+            pill_fill = (245, 158, 11, 88)
+            pill_border = (251, 191, 36, 225)
+            icon_col = (254, 243, 199, 255)
+
+        if act == 'eco' and eco_on:
+            pill_fill = (16, 185, 129, 72)
+            pill_border = (52, 211, 153, 185)
+            icon_col = (110, 231, 183, 255)
+        elif act == 'keymap' and km_active:
+            pill_fill = (168, 85, 247, 72)
+            pill_border = (192, 132, 252, 185)
+            icon_col = (233, 213, 255, 255)
+        elif act in busy_set:
+            pill_fill = (14, 165, 233, 110)
+            pill_border = (125, 211, 252, 220)
+            icon_col = (255, 255, 255, 255)
+
+        if act in flash_map:
+            f_col, f_bg, f_rim = flash_map[act][0], flash_map[act][1], flash_map[act][2]
+            pill_fill = f_bg
+            pill_border = f_rim
+            icon_col = f_col
+        elif hover == act and can_click:
+            if act == 'shake':
+                pill_fill = (14, 165, 233, 95)
+                pill_border = (125, 211, 252, 215)
+            elif pill_border is None:
+                pill_fill = (56, 189, 248, 56)
+                pill_border = (125, 211, 252, 145)
+            icon_col = (255, 255, 255, 255)
+
+        bx0, by0, bx1, by1 = pad_x, y0 + pad_y, W - pad_x, y1 - pad_y
+        if pill_border:
+            d.rounded_rectangle((bx0, by0, bx1, by1), radius=rad, fill=pill_fill, outline=pill_border, width=S)
+        elif hover == act or act == 'shake':
+            d.rounded_rectangle((bx0, by0, bx1, by1), radius=rad, fill=pill_fill)
+
+        _draw_icon(act, cx, cy, icon_col, off_x=(shake_dx if act == 'shake' else 0))
+
+        # Subtle luminous glass dividers
+        if idx in (1, 7):
+            div_y = y1 - S // 2
+            d.line([(int(9 * S), div_y), (W - int(9 * S), div_y)], fill=(148, 163, 184, 48), width=S)
+
+    return img.resize((w, h), _PIL_RESAMPLE)
+
+
+class MachineSideDock:
+    """Ultra-sharp 4x-supersampled Dark Liquid Glass Quick Controls + Shake dock aligned symmetrically on the left."""
+
+    ITEMS = (
+        ('shake', 'Bật lắc điện thoại liên tục (Shopee / MoMo)'),
+        ('ontop', 'Ghim máy ảo luôn trên cùng (On-Top)'),
+        ('keymap', 'Cài phím chơi game (F11)'),
+        ('clean_ram', 'Dọn RAM nhanh'),
+        ('eco', 'Treo game (Eco)'),
+        ('screenshot', 'Chụp màn hình (Pictures/VietDroid)'),
+        ('open_shots', 'Mở thư mục ảnh chụp'),
+        ('rotate', 'Xoay màn hình 90°'),
+        ('back', 'Quay lại (Back)'),
+        ('home', 'Màn hình chính (Home)'),
+        ('recents', 'Đa nhiệm (Recents)'),
+    )
+
+    def __init__(self, machine, keymap_session, on_action_msg=None, screenshots_dir=None):
+        self.machine = machine
+        self.keymap_session = keymap_session
+        self.on_action_msg = on_action_msg
+        self.screenshots_dir = screenshots_dir
+        self.stop_event = threading.Event()
+        self._attached = False
+
+    def start(self):
+        if not IS_WINDOWS or tk is None or self.machine.is_tv:
+            return
+        if self._attached or self.stop_event.is_set():
+            return
+        self._attached = True
+        _OVERLAY_HOST.attach(self)
+
+    def stop(self):
+        self.stop_event.set()
+        if self._attached:
+            self._attached = False
+            _OVERLAY_HOST.detach(self)
+
+    def _report(self, text):
+        if self.on_action_msg and text:
+            with contextlib.suppress(Exception):
+                self.on_action_msg(self.machine.index, text)
+
+    def _build_overlay_window(self, root):
+        win = tk.Toplevel(root)
+        win.withdraw()
+        win.overrideredirect(True)
+        win.configure(bg='#0A1526')
+        with contextlib.suppress(Exception):
+            win.attributes('-alpha', 0.95)
+
+        canvas = tk.Canvas(win, bg='#0A1526', highlightthickness=0, bd=0, cursor='hand2')
+        canvas.pack(fill='both', expand=True)
+
+        tip = tk.Toplevel(root)
+        tip.withdraw()
+        tip.overrideredirect(True)
+        tip.configure(bg='#38BDF8')
+        with contextlib.suppress(Exception):
+            tip.attributes('-alpha', 0.96)
+        tip_lbl = tk.Label(
+            tip,
+            text='',
+            bg='#0B1628',
+            fg='#F8FAFC',
+            font=('Segoe UI Semibold', 9),
+            padx=10,
+            pady=5,
+        )
+        tip_lbl.pack(padx=1, pady=1)
+
+        state = {
+            'closed': False,
+            'dock_hwnd': 0,
+            'tip_hwnd': 0,
+            'is_topmost': None,
+            'last_geom': None,
+            'dock_w': 48,
+            'dock_h': 424,
+            'btn_h': 40,
+            'header_h': 24,
+            'hover': None,
+            'shake_step': 0,
+            'shake_dx': 0,
+            'flash': {},      # act -> (icon_rgba, fill_rgba, rim_rgba, until_monotonic)
+            'busy': set(),
+            'last_sig': None,
+            'last_tb_poll': 0.0,
+            'cached_tb': None,
+            'photo_ref': None,
+            'img_item': None,
+        }
+
+        def apply_noactivate_style(top_win, transparent=False, rounded=True):
+            if not IS_WINDOWS:
+                return 0
+            try:
+                top_win.update_idletasks()
+                wid = _hwnd_int(top_win.winfo_id())
+                parent = _hwnd_int(USER32.GetParent(wintypes.HWND(wid))) if wid else 0
+                hwnd = parent or wid
+                if not hwnd:
+                    return 0
+                style = USER32.GetWindowLongW(wintypes.HWND(hwnd), GWL_EXSTYLE)
+                style = style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+                if transparent:
+                    style = style | WS_EX_LAYERED | WS_EX_TRANSPARENT
+                USER32.SetWindowLongW(wintypes.HWND(hwnd), GWL_EXSTYLE, style)
+                if rounded:
+                    _apply_dwm_glass_frame(hwnd, border_bgr=0x008A5E18)
+                return hwnd
+            except Exception:
+                return 0
+
+        def hide_tip():
+            if tip.state() != 'withdrawn':
+                tip.withdraw()
+
+        def show_tip(act, label):
+            if state['closed'] or win.state() == 'withdrawn':
+                hide_tip()
+                return
+            idx = next((i for i, (a, _) in enumerate(self.ITEMS) if a == act), -1)
+            if idx < 0:
+                hide_tip()
+                return
+            if act == 'shake' and getattr(self.machine, 'shaking', False):
+                label = 'Đang lắc liên tục — Bấm lần nữa để tắt'
+            elif act == 'ontop' and getattr(self.machine, 'always_on_top', False):
+                label = 'Đang ghim trên cùng — Bấm lần nữa để bỏ ghim'
+            elif act == 'keymap' and self.keymap_session and (self.keymap_session.editing or (self.keymap_session.manual_enabled and self.keymap_session.profile is not None)):
+                label = 'Đang bật phím chơi game — Bấm lần nữa để tắt'
+            tip_lbl.configure(text=label)
+            tip.update_idletasks()
+            tw = tip.winfo_reqwidth()
+            th = tip.winfo_reqheight()
+            gx, gy, gw, _gh = state['last_geom'] or (0, 0, 48, 424)
+            cy = gy + state['header_h'] + idx * state['btn_h'] + (state['btn_h'] - th) // 2
+            wl, wt, _wr, wb = _monitor_work_rect(gx, cy)
+            tx = gx - tw - 8
+            if tx < wl + 4:
+                tx = gx + gw + 8
+            cy = max(wt + 4, min(wb - th - 4, cy))
+            tip.geometry(f'{tw}x{th}+{tx}+{cy}')
+            tip.attributes('-topmost', True)
+            if tip.state() == 'withdrawn':
+                tip.deiconify()
+            if not state['tip_hwnd']:
+                state['tip_hwnd'] = apply_noactivate_style(tip, transparent=True, rounded=True)
+
+        def flash_item(act, icon_rgba, fill_rgba, rim_rgba, duration=0.95):
+            state['flash'][act] = (icon_rgba, fill_rgba, rim_rgba, time.monotonic() + duration)
+            redraw(force=True)
+
+        def redraw(force=False):
+            if state['closed']:
+                return
+            now = time.monotonic()
+            expired = [k for k, v in state['flash'].items() if now >= v[3]]
+            for k in expired:
+                state['flash'].pop(k, None)
+            km_active = bool(self.keymap_session and (self.keymap_session.editing or (self.keymap_session.manual_enabled and self.keymap_session.profile is not None)))
+            eco_on = bool(self.machine.eco_mode)
+            shake_on = bool(getattr(self.machine, 'shaking', False))
+            ontop_on = bool(getattr(self.machine, 'always_on_top', False))
+            ready = bool(self.machine.running and self.machine.booted and not self.machine.busy)
+            sig = (
+                state['dock_w'], state['dock_h'], state['btn_h'], state['hover'], state['shake_dx'],
+                shake_on, ontop_on, eco_on, km_active, ready, tuple(sorted(state['busy'])),
+                tuple((k, v[0], v[1]) for k, v in sorted(state['flash'].items())),
+            )
+            if not force and sig == state['last_sig']:
+                return
+            state['last_sig'] = sig
+            w = state['dock_w']
+            h = state['dock_h']
+            hh = state['header_h']
+            bh = state['btn_h']
+
+            if PIL_AVAILABLE:
+                pil_img = _draw_aa_dock_image(
+                    w, h, hh, bh, self.ITEMS, state['hover'], state['shake_dx'],
+                    shake_on, ontop_on, eco_on, km_active, ready, state['busy'], state['flash'],
+                )
+                photo = ImageTk.PhotoImage(pil_img)
+                state['photo_ref'] = photo
+                if state['img_item'] is None:
+                    state['img_item'] = canvas.create_image(0, 0, anchor='nw', image=photo)
+                else:
+                    canvas.itemconfig(state['img_item'], image=photo)
+            else:
+                canvas.delete('all')
+                canvas.create_rectangle(0, 0, w, hh, fill='#0F1F38', outline='')
+                canvas.create_text(w / 2, hh / 2, text='VD', fill='#38BDF8', font=('Segoe UI', 8, 'bold'))
+                labels = {'shake': '📳', 'ontop': '📌', 'keymap': '⌨', 'clean_ram': '✦', 'eco': '🌙', 'screenshot': '📷',
+                          'open_shots': '📁', 'rotate': '↺', 'back': '◁', 'home': '○', 'recents': '▢'}
+                for idx, (act, _lbl) in enumerate(self.ITEMS):
+                    y0 = hh + idx * bh
+                    cy = y0 + bh / 2
+                    fg = '#FFFFFF' if state['hover'] == act else '#CBD5E1'
+                    canvas.create_text(w / 2, cy, text=labels.get(act, '•'), fill=fg, font=('Segoe UI', 11))
+
+        def run_shake_wiggle():
+            # Smooth 1.4s wiggle synchronized with the 24-frame high-G shake
+            offsets = (-3.5, 3.5, -3.5, 3.5, -3, 3, -3, 3, -2.5, 2.5, -2.5, 2.5, -2, 2, -1.5, 1.5, -1, 1, 0)
+            step = state['shake_step']
+            if state['closed'] or step >= len(offsets):
+                state['shake_dx'] = 0
+                state['shake_step'] = 0
+                redraw(force=True)
+                return
+            state['shake_dx'] = offsets[step]
+            state['shake_step'] = step + 1
+            redraw(force=True)
+            win.after(68, run_shake_wiggle)
+
+        def trigger_action(act):
+            if act == 'open_shots':
+                def _open():
+                    folder = self.screenshots_dir
+                    if folder is None:
+                        folder = Path.home() / 'Pictures' / 'VietDroid'
+                    with contextlib.suppress(OSError):
+                        Path(folder).mkdir(parents=True, exist_ok=True)
+                    with contextlib.suppress(OSError):
+                        os.startfile(str(folder))
+                threading.Thread(target=_open, daemon=True).start()
+                flash_item(act, (255, 255, 255, 255), (14, 165, 233, 95), (125, 211, 252, 210), 0.45)
+                return
+
+            if act == 'ontop':
+                if self.machine.running and not self.machine.busy:
+                    try:
+                        pinned, msg = self.machine.toggle_always_on_top()
+                        self._report(msg)
+                        if pinned:
+                            flash_item(act, (254, 243, 199, 255), (245, 158, 11, 115), (251, 191, 36, 235), 0.45)
+                        else:
+                            flash_item(act, (203, 213, 225, 255), (148, 163, 184, 65), (148, 163, 184, 160), 0.35)
+                        redraw(force=True)
+                    except Exception as exc:
+                        self._report(f'Lỗi ghim trên cùng: {exc}')
+                        flash_item(act, (254, 202, 202, 255), (239, 68, 68, 95), (248, 113, 113, 220), 0.9)
+                return
+
+            if act == 'keymap':
+                if self.keymap_session and self.machine.running:
+                    ok, msg = self.keymap_session.toggle_editor()
+                    self._report(msg)
+                    if ok:
+                        flash_item(act, (233, 213, 255, 255), (168, 85, 247, 90), (192, 132, 252, 210), 0.5)
+                    else:
+                        flash_item(act, (254, 202, 202, 255), (239, 68, 68, 90), (248, 113, 113, 210), 0.9)
+                    redraw(force=True)
+                return
+
+            if not self.machine.running or not self.machine.booted or self.machine.busy:
+                self._report('Chờ máy ảo khởi động xong để sử dụng nút điều khiển nhanh.')
+                return
+
+            if act == 'shake':
+                def _toggle_shake():
+                    try:
+                        active, msg = self.machine.toggle_shaking()
+                        self._report(msg)
+                        if not active:
+                            with contextlib.suppress(Exception):
+                                win.after(0, lambda: flash_item('shake', (203, 213, 225, 255), (148, 163, 184, 65), (148, 163, 184, 160), 0.35))
+                        with contextlib.suppress(Exception):
+                            win.after(0, lambda: redraw(force=True))
+                    except Exception as exc:
+                        self._report(f'Lỗi lắc điện thoại: {exc}')
+                        with contextlib.suppress(Exception):
+                            win.after(0, lambda: flash_item('shake', (254, 202, 202, 255), (239, 68, 68, 95), (248, 113, 113, 220), 1.1))
+                threading.Thread(target=_toggle_shake, daemon=True).start()
+                return
+
+            if act in state['busy']:
+                return
+            state['busy'].add(act)
+            redraw(force=True)
+
+            def _worker():
+                ok = True
+                msg = ''
+                try:
+                    if act == 'clean_ram':
+                        ok, msg = self.machine.clean_ram()
+                    elif act == 'eco':
+                        ok, msg = self.machine.set_eco_mode(not self.machine.eco_mode)
+                    elif act == 'screenshot':
+                        out_path = self.machine.capture_screenshot()
+                        msg = f'Đã lưu ảnh chụp: {out_path.name} (Pictures/VietDroid)'
+                    elif act == 'rotate':
+                        self.machine.rotate_display()
+                        msg = 'Đã xoay màn hình 90°.'
+                    elif act in ('back', 'home', 'recents'):
+                        self.machine.send_quick_key(act)
+                except Exception as exc:
+                    ok = False
+                    msg = f'Lỗi thao tác: {exc}'
+                finally:
+                    def _finish():
+                        state['busy'].discard(act)
+                        if not state['closed']:
+                            if ok:
+                                if act in ('clean_ram', 'screenshot'):
+                                    flash_item(act, (110, 231, 183, 255), (16, 185, 129, 95), (52, 211, 153, 220), 0.9)
+                                else:
+                                    flash_item(act, (255, 255, 255, 255), (14, 165, 233, 95), (125, 211, 252, 210), 0.35)
+                            else:
+                                flash_item(act, (254, 202, 202, 255), (239, 68, 68, 95), (248, 113, 113, 220), 1.1)
+                            redraw(force=True)
+                    with contextlib.suppress(Exception):
+                        win.after(0, _finish)
+                    if msg:
+                        self._report(msg)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def hit_action(y):
+            idx = int((y - state['header_h']) // state['btn_h'])
+            if 0 <= idx < len(self.ITEMS):
+                return self.ITEMS[idx]
+            return None
+
+        def on_motion(event):
+            hit = hit_action(event.y)
+            act = hit[0] if hit else None
+            if act != state['hover']:
+                state['hover'] = act
+                redraw(force=True)
+                if hit:
+                    show_tip(hit[0], hit[1])
+                else:
+                    hide_tip()
+
+        def on_leave(_event):
+            if state['hover'] is not None:
+                state['hover'] = None
+                redraw(force=True)
+            hide_tip()
+
+        def on_click(event):
+            hit = hit_action(event.y)
+            if hit:
+                trigger_action(hit[0])
+
+        canvas.bind('<Motion>', on_motion)
+        canvas.bind('<Leave>', on_leave)
+        canvas.bind('<Button-1>', on_click)
+
+        def cleanup():
+            if not state['closed']:
+                state['closed'] = True
+                self._attached = False
+                state['photo_ref'] = None
+                with contextlib.suppress(Exception):
+                    tip.destroy()
+                with contextlib.suppress(Exception):
+                    win.destroy()
+
+        def tick():
+            if state['closed'] or self.stop_event.is_set() or not self.machine.running:
+                cleanup()
+                return
+            try:
+                hwnd = self.machine.window_handle()
+                main_int = _hwnd_int(hwnd)
+                mrect = _emulator_window_rect(main_int) if main_int else None
+                if not mrect:
+                    hide_tip()
+                    if win.state() != 'withdrawn':
+                        win.withdraw()
+                    win.after(120, tick)
+                    return
+
+                now = time.monotonic()
+                if (now - state['last_tb_poll']) >= 0.45 or state['cached_tb'] is None:
+                    state['last_tb_poll'] = now
+                    state['cached_tb'] = _find_emulator_toolbar_rect(main_int, mrect)
+                tb = state['cached_tb']
+
+                ml, mt, _mr, _mb = mrect
+                if tb:
+                    dock_w = max(44, min(68, int(tb[2] - tb[0])))
+                    dock_top = int(tb[1])
+                    tb_int = int(tb[4])
+                else:
+                    dock_w = 48
+                    dock_top = mt + 32
+                    tb_int = 0
+
+                btn_h = max(36, min(46, int(round(dock_w * 0.84))))
+                header_h = max(24, int(round(dock_w * 0.50)))
+                dock_h = header_h + len(self.ITEMS) * btn_h + 4
+                wl, wt, _wr, wb = _monitor_work_rect(ml, dock_top)
+                dock_x = ml - dock_w - 6
+                if dock_x < wl + 2:
+                    dock_x = wl + 2
+                if dock_top + dock_h > wb:
+                    dock_top = max(wt + 2, wb - dock_h)
+
+                geom = (dock_x, dock_top, dock_w, dock_h)
+                state['dock_w'] = dock_w
+                state['dock_h'] = dock_h
+                state['btn_h'] = btn_h
+                state['header_h'] = header_h
+
+                if not state['dock_hwnd']:
+                    state['dock_hwnd'] = apply_noactivate_style(win, transparent=False, rounded=True)
+                if state['last_geom'] != geom:
+                    win.geometry(f'{dock_w}x{dock_h}+{dock_x}+{dock_top}')
+                    state['last_geom'] = geom
+                    if state['hover'] is not None:
+                        hide_tip()
+                if win.state() == 'withdrawn':
+                    win.deiconify()
+                    if not state['dock_hwnd']:
+                        state['dock_hwnd'] = apply_noactivate_style(win, transparent=False, rounded=True)
+
+                fg = _hwnd_int(USER32.GetForegroundWindow()) if IS_WINDOWS else 0
+                pinned_top = bool(getattr(self.machine, 'always_on_top', False))
+                want_top = pinned_top or (fg in (main_int, tb_int, state['dock_hwnd']) and fg != 0)
+                if state['is_topmost'] != want_top:
+                    win.attributes('-topmost', want_top)
+                    state['is_topmost'] = want_top
+                if not want_top and state['dock_hwnd'] and main_int:
+                    _place_above_in_zorder(state['dock_hwnd'], main_int)
+
+                if getattr(self.machine, 'shaking', False):
+                    wiggle = (-3.2, 3.2, -2.6, 2.6)
+                    state['shake_dx'] = wiggle[state['shake_step'] % len(wiggle)]
+                    state['shake_step'] += 1
+                elif state['shake_dx'] != 0:
+                    state['shake_dx'] = 0
+                    state['shake_step'] = 0
+
+                redraw(force=False)
+            except Exception:
+                pass
+            win.after(60, tick)
+
+        win.after(60, tick)
+        return cleanup
+
+
+class KeymapManager:
+    """Registry holding one KeymapSession + symmetric Left Quick Dock per running Android machine."""
+
+    def __init__(self, data_dir, on_action_msg=None, screenshots_dir=None):
         self.store = KeymapStore(data_dir)
+        self.on_action_msg = on_action_msg
+        self.screenshots_dir = screenshots_dir
         self.sessions = {}
+        self.docks = {}
         self.lock = threading.Lock()
 
     def ensure_session(self, machine):
@@ -1235,11 +2090,25 @@ class KeymapManager:
             if sess is None or sess.stop_event.is_set():
                 sess = MachineKeymapSession(machine, self.store)
                 self.sessions[machine.index] = sess
+            dock = self.docks.get(machine.index)
+            if (dock is None or dock.stop_event.is_set()) and IS_WINDOWS and not machine.is_tv:
+                dock = MachineSideDock(
+                    machine,
+                    sess,
+                    on_action_msg=self.on_action_msg,
+                    screenshots_dir=self.screenshots_dir,
+                )
+                self.docks[machine.index] = dock
+                dock.start()
             return sess
 
     def open_editor(self, machine):
         sess = self.ensure_session(machine)
         return sess.open_editor()
+
+    def toggle_editor(self, machine):
+        sess = self.ensure_session(machine)
+        return sess.toggle_editor()
 
     def get_summary(self, machine):
         with self.lock:
@@ -1251,13 +2120,20 @@ class KeymapManager:
     def stop_machine(self, index):
         with self.lock:
             sess = self.sessions.pop(index, None)
+            dock = self.docks.pop(index, None)
+        if dock is not None:
+            dock.stop()
         if sess is not None:
             sess.stop()
 
     def stop_all(self):
         with self.lock:
             all_sess = list(self.sessions.values())
+            all_docks = list(self.docks.values())
             self.sessions.clear()
+            self.docks.clear()
+        for dock in all_docks:
+            dock.stop()
         for sess in all_sess:
             sess.stop()
         _OVERLAY_HOST.shutdown()

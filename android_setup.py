@@ -84,6 +84,15 @@ PLAYSTORE_IMAGE_PACKAGE = PackageSpec(
     4600 * 1024 * 1024,
 )
 
+PLAYSTORE_36_IMAGE_PACKAGE = PackageSpec(
+    f'system-images;android-36;google_apis_playstore;{ANDROID_ABI}',
+    f'Ảnh Android 16 Google Play ({ANDROID_ABI})',
+    PLAYSTORE_SYSIMG_XML,
+    f'system-images/android-36/google_apis_playstore/{ANDROID_ABI}',
+    f'system-images/android-36/google_apis_playstore/{ANDROID_ABI}/system.img',
+    5200 * 1024 * 1024,
+)
+
 ROOT_IMAGE_PACKAGE = PackageSpec(
     f'system-images;android-34;google_apis;{ANDROID_ABI}',
     f'Ảnh Android 14 Root ({ANDROID_ABI})',
@@ -112,17 +121,20 @@ GOOGLE_TV_IMAGE_PACKAGE = PackageSpec(
 )
 
 REQUIRED_PACKAGES = (*CORE_PACKAGES, PLAYSTORE_IMAGE_PACKAGE)
+PLAYSTORE_36_REQUIRED_PACKAGES = (*CORE_PACKAGES, PLAYSTORE_36_IMAGE_PACKAGE)
 ROOT_REQUIRED_PACKAGES = (*CORE_PACKAGES, ROOT_IMAGE_PACKAGE)
 ANDROID_TV_REQUIRED_PACKAGES = (*CORE_PACKAGES, ANDROID_TV_IMAGE_PACKAGE)
 GOOGLE_TV_REQUIRED_PACKAGES = (*CORE_PACKAGES, GOOGLE_TV_IMAGE_PACKAGE)
 IMAGE_MODE_PACKAGES = {
     'playstore': REQUIRED_PACKAGES,
+    'playstore_36': PLAYSTORE_36_REQUIRED_PACKAGES,
     'root': ROOT_REQUIRED_PACKAGES,
     'android_tv': ANDROID_TV_REQUIRED_PACKAGES,
     'google_tv': GOOGLE_TV_REQUIRED_PACKAGES,
 }
 IMAGE_MODE_LABELS = {
     'playstore': 'Android 14',
+    'playstore_36': 'Android 16',
     'root': 'Android 14 Root',
     'android_tv': 'Android TV 14',
     'google_tv': 'Google TV 14',
@@ -156,6 +168,10 @@ def missing_packages(sdk_dir, root_mode=False, image_mode=None):
     mode = image_mode or ('root' if root_mode else 'playstore')
     specs = IMAGE_MODE_PACKAGES.get(mode, REQUIRED_PACKAGES)
     return [spec for spec in specs if not (root / spec.check_rel).is_file()]
+
+
+def is_image_mode_installed(sdk_dir, image_mode='playstore'):
+    return not missing_packages(sdk_dir, image_mode=image_mode)
 
 
 def _is_usable_dir(path):
@@ -455,9 +471,15 @@ def _extract_archive(archive_path, target_dir, cancel_event, on_progress):
     staging_dir.mkdir(parents=True, exist_ok=True)
     staging_root = staging_dir.resolve()
     try:
+        extracted_ok = False
         if IS_MACOS and Path('/usr/bin/ditto').is_file():
-            _extract_archive_macos(archive_path, staging_dir, cancel_event, on_progress)
-        else:
+            try:
+                _extract_archive_macos(archive_path, staging_dir, cancel_event, on_progress)
+                extracted_ok = True
+            except RuntimeError:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+                staging_dir.mkdir(parents=True, exist_ok=True)
+        if not extracted_ok:
             with zipfile.ZipFile(archive_path, 'r') as zf:
                 infos = zf.infolist()
                 non_empty = [info.filename.replace('\\', '/').lstrip('/') for info in infos if info.filename.strip('/')]
@@ -612,13 +634,13 @@ def install_android_sdk(sdk_dir, cancel_event, progress_callback, root_mode=Fals
                 detail = f'Đang kiểm tra toàn vẹn {pkg.spec.label} ({_format_mb(size)} MB)…'
             else:
                 detail = f'{pkg.spec.label}: {_format_mb(done)} / {_format_mb(size)} MB · {speed_mb:.1f} MB/s'
-            progress_callback(f'Đang tải Android 14 ({pct}%)', detail, overall)
+            progress_callback(f'Đang tải {mode_label} ({pct}%)', detail, overall)
 
         def report_extract(extract_fraction):
             overall = min(pkg_base + 0.96 * pkg_share * (0.75 + 0.25 * extract_fraction), 0.99)
             pct = int(round(overall * 100))
             detail = f'Đang giải nén {pkg.spec.label} ({int(round(extract_fraction * 100))}%)…'
-            progress_callback(f'Đang cài Android 14 ({pct}%)', detail, overall)
+            progress_callback(f'Đang cài {mode_label} ({pct}%)', detail, overall)
 
         for extract_attempt in range(2):
             _download_file(pkg, part_path, cancel_event, report_download)
@@ -629,7 +651,7 @@ def install_android_sdk(sdk_dir, cancel_event, progress_callback, root_mode=Fals
                 part_path.unlink(missing_ok=True)
                 if extract_attempt == 0:
                     progress_callback(
-                        'Đang tải lại gói Android 14',
+                        f'Đang tải lại gói {mode_label}',
                         f'Phát hiện tệp tải về bị lỗi CRC ({pkg.spec.label}), đang tự tải lại sạch…',
                         pkg_base,
                     )
@@ -648,5 +670,5 @@ def install_android_sdk(sdk_dir, cancel_event, progress_callback, root_mode=Fals
             downloads_dir.rmdir()
         except OSError:
             pass
-    progress_callback('Android 14 đã sẵn sàng', 'Đã cài xong Android Emulator, Platform-Tools và ảnh Android 14.', 1.0)
+    progress_callback(f'{mode_label} đã sẵn sàng', f'Đã cài xong Android Emulator, Platform-Tools và ảnh {mode_label}.', 1.0)
     return sdk_dir
