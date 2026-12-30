@@ -7,6 +7,14 @@ on:
         description: 'Optional version override (leave blank to read APP_VERSION from VietDroid.pyw)'
         required: false
         default: ''
+      signing_policy:
+        description: 'SignPath signing policy (test-signing or release-signing)'
+        required: false
+        default: 'test-signing'
+        type: choice
+        options:
+          - test-signing
+          - release-signing
   push:
     branches:
       - main
@@ -33,7 +41,7 @@ on:
 
 jobs:
   build-windows:
-    name: Build Windows x64 Installer
+    name: Build & Sign Windows x64 Installer
     runs-on: windows-latest
 
     steps:
@@ -74,6 +82,7 @@ jobs:
           python -c "import webview, PIL, liquid_glass_ui, keymapper, android_setup, boot_model, updater; print('WINDOWS_BUILD_IMPORTS_OK')"
 
       - name: Build VietDroid Windows Installer (.exe)
+        id: build
         shell: pwsh
         run: |
           $ver = '${{ inputs.version }}'
@@ -82,13 +91,71 @@ jobs:
           } else {
             powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -SkipSign
           }
+          $pyw = Get-Content -Path VietDroid.pyw -Raw -Encoding UTF8
+          if ($pyw -match "APP_VERSION\s*=\s*'([^']+)'") {
+            $appVer = $Matches[1]
+          } else {
+            throw 'Unable to read APP_VERSION'
+          }
+          echo "app_version=$appVer" >> $env:GITHUB_OUTPUT
+          New-Item -ItemType Directory -Force -Path unsigned-stage | Out-Null
+          Copy-Item -Path VietDroid-Setup.exe -Destination unsigned-stage\VietDroid-Setup.exe -Force
 
-      - name: Upload Windows Installer artifact
+      - name: Upload unsigned Windows installer artifact (ZIP for SignPath)
+        id: upload-unsigned
         uses: actions/upload-artifact@v4
         with:
-          name: VietDroid-Windows-x64
+          name: VietDroid-Windows-x64-Unsigned
+          path: unsigned-stage/VietDroid-Setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Submit signing request to SignPath Foundation
+        id: signpath
+        if: github.repository == 'svfuns/Vietdroid'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: 'af6a9f1a-0846-456a-b33a-110a6d1a3288'
+          project-slug: 'Vietdroid'
+          signing-policy-slug: ${{ inputs.signing_policy || 'test-signing' }}
+          artifact-configuration-slug: 'zip-installer'
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: ${{ github.workspace }}\signed-output
+
+      - name: Unpack & verify Authenticode signature
+        if: steps.signpath.outcome == 'success'
+        shell: pwsh
+        run: |
+          $appVer = '${{ steps.build.outputs.app_version }}'
+          $outDir = Join-Path '${{ github.workspace }}' 'signed-output'
+          Get-ChildItem -Path $outDir -Recurse | Format-Table FullName, Length -AutoSize
+          $signedZip = Get-ChildItem -Path $outDir -Filter '*.zip' -Recurse | Select-Object -First 1
+          $signedStage = Join-Path '${{ github.workspace }}' 'signed-final'
+          New-Item -ItemType Directory -Force -Path $signedStage | Out-Null
+          if ($signedZip) {
+            Expand-Archive -Path $signedZip.FullName -DestinationPath $signedStage -Force
+          } else {
+            Get-ChildItem -Path $outDir -Filter '*.exe' -Recurse | Copy-Item -Destination $signedStage -Force
+          }
+          $signedExe = Get-ChildItem -Path $signedStage -Filter 'VietDroid-Setup.exe' -Recurse | Select-Object -First 1
+          if (-not $signedExe) { throw 'Signed VietDroid-Setup.exe not found in SignPath output!' }
+          $sig = Get-AuthenticodeSignature -FilePath $signedExe.FullName
+          Write-Host ("SIGNATURE Status={0} Subject={1} Issuer={2} Thumbprint={3}" -f $sig.Status, $sig.SignerCertificate.Subject, $sig.SignerCertificate.Issuer, $sig.SignerCertificate.Thumbprint)
+          if (-not $sig.SignerCertificate) { throw 'Authenticode certificate missing on signed binary!' }
+          $verPath = Join-Path $signedStage "VietDroid-Setup-$appVer.exe"
+          Copy-Item -Path $signedExe.FullName -Destination $verPath -Force
+          $hash = (Get-FileHash -Path $verPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "SIGNED_SHA256=$hash SIZE=$($signedExe.Length)"
+
+      - name: Upload signed Windows installer artifact
+        if: steps.signpath.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: VietDroid-Windows-x64-Signed
           path: |
-            website/downloads/VietDroid-Setup-*.exe
-            website/downloads/VietDroid-Setup.exe
+            signed-final/VietDroid-Setup-*.exe
+            signed-final/VietDroid-Setup.exe
           if-no-files-found: error
           retention-days: 30
