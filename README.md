@@ -10,7 +10,7 @@ VietDroid là trình quản lý máy ảo **Android 14 (API 34) & Android 16 (AP
 
 ---
 
-## Giao diện Liquid Glass (v1.23.12.12.16.19)
+## Giao diện Liquid Glass (v1.23.12.12.16.20)
 
 ![VietDroid Liquid Glass — Danh sách máy ảo & Cấu hình trực tiếp](docs/vietdroid-liquid-glass.png)
 
@@ -18,7 +18,14 @@ VietDroid là trình quản lý máy ảo **Android 14 (API 34) & Android 16 (AP
 
 ---
 
-## Tính năng nổi bật (v1.23.12.12.16.19)
+## Tính năng nổi bật (v1.23.12.12.16.20)
+
+- **Tối ưu hiệu năng & chống lag toàn diện (Mới ở v20):** Loại bỏ bão gọi ADB/dumpsys nền (giảm >90 lệnh/phút khi không bật keymap), đồng bộ Clipboard 2 chiều nhẹ không khóa, nâng chế độ **Mượt** lên **60 Hz & 4 GB RAM** (trên PC ≥ 12 GB RAM), tự ưu tiên CPU cho cửa sổ máy ảo đang mở (`AboveNormal`), khởi động hàng loạt giãn cách theo RAM/Commit thực tế, cảnh báo khi GPU tự tụt về CPU SwiftShader và trì hoãn tác vụ nền sau khởi động.
+- **Đa ngôn ngữ bản địa (10 ngôn ngữ):** Hỗ trợ đầy đủ **Tiếng Việt, English, Bahasa Indonesia, Português (BR), Español, ภาษาไทย, Русский, 简体中文, 日本語, 한국어** cho toàn bộ giao diện, tooltip khi rê chuột và thanh điều khiển nổi `VD`.
+- **Toàn màn hình chuẩn rạp phim (Cinema Fullscreen · `Alt+Enter` / `F12`):** Tự phóng đúng tỷ lệ (tràn kín chiều ngang khi xoay ngang/chơi game/TV, căn giữa dọc với nền đen khi màn dọc), tự thích nghi khi xoay màn hình và có nút thoát nổi `✕ Thoát Full (F12)` ở góc phải trên.
+- **Tích hợp sẵn Micro PC + Camera/OBS + Clipboard 2 chiều:** Tự động nhận Webcam PC / OBS Virtual Camera trên Emulator 36–37, tự bật thu âm Micro PC (`-allow-host-audio` + `hostmicon`) và đồng bộ copy/paste 2 chiều mượt mà không cần cấu hình rườm rà.
+- **Xóa app & giải phóng dung lượng ngay trong giao diện + Đa tác vụ nâng cao:** Xem danh sách app đã cài, gỡ app + thu gọn đĩa ảo `.qcow2` hoàn toàn chạy ngầm; hiển thị đúng dung lượng bộ nhớ trong thực tế của đĩa ảo; tích hợp **Đồng bộ nhiều máy (Multi-Sync)**, **Ghi/Phát Macro** và **MCP Server** phân quyền bật/tắt riêng từng máy cho AI (Claude, Cursor, Antigravity, Codex).
+- **Cập nhật 1 chạm chuẩn `.deb` trên Linux:** Tự động ưu tiên tải & cài gói `.deb` cho máy Ubuntu/Debian/Mint cài qua `.deb` thay vì tải `.tar.gz`.
 
 - **Hỗ trợ song song Android 14 (API 34) & Android 16 (API 36):** Chọn phiên bản Android ngay khi tạo máy mới; giả lập đầy đủ thông số thiết bị (`model`, `brand`, `manufacturer`, `fingerprint`, `serial`, IMEI) tách biệt từng máy ảo trên cả Android 14 và Android 16.
 - **Giao diện Liquid Glass hiện đại (bố cục ngăn 1/4 – 3/4):** Danh sách máy ảo toàn chiều rộng với nút **▶ / ■** khởi động nhanh ngay từng dòng; bấm mở ngăn điều khiển với cột trái 1/4 chứa **Điều khiển nhanh** + **Thao tác máy ảo** và khung phải 3/4 hiển thị **Hộp trạng thái**, **Hiệu năng & Đồ họa** cùng **Tiện ích & Proxy riêng** rõ ràng, không bị che khuất; tự động chuyển giao diện dự phòng nếu Edge WebView2 gặp lỗi màn hình xanh đen *(hỗ trợ cờ `--legacy-ui`)*.
@@ -29,7 +36,7 @@ VietDroid là trình quản lý máy ảo **Android 14 (API 34) & Android 16 (AP
 - **Đầy đủ 4 nền tảng:** Windows 10/11 (64-bit, đóng gói `--onedir` mở nhanh), macOS Apple Silicon (M1–M4 native ARM64), macOS Intel (x86_64) và Linux x64 (`.deb` / `.tar.gz`).
 - **122 dòng thiết bị Android thật:** **100 Điện thoại** + **12 Tablet** (giao diện máy tính bảng ngang, 0 MB tải thêm) + **6 Android TV** + **4 Google TV** (hỗ trợ điều khiển D-Pad).
 - **5 chế độ Hiệu năng & 5 chế độ Đồ họa chuẩn hóa:**
-  - **Hiệu năng:** **Siêu nhẹ** (2C · 2 GB), **Treo nhiều máy** (20 FPS · 3 GB RAM · giảm ~67% CPU khi cày nhiều acc), **Mượt** (4C · 3 GB · 45 Hz), **Chơi game** (6C · 4 GB · 60 Hz), **Tối đa** (tối ưu tới 8 vCPU · 120 Hz).
+  - **Hiệu năng:** **Siêu nhẹ** (2C · 2 GB), **Treo nhiều máy** (20 FPS · 3 GB RAM · giảm ~67% CPU khi cày nhiều acc), **Mượt** (4C · 3–4 GB · 60 Hz), **Chơi game** (6C · 4 GB · 60 Hz), **Tối đa** (tối ưu tới 8 vCPU · 120 Hz).
   - **Đồ họa:** **Tự động**, **GPU của máy (OpenGL ổn định)** (tự ưu tiên card rời NVIDIA/AMD trên laptop 2 GPU), **GPU hiệu năng cao (Vulkan đa luồng)**, **Tương thích (SwANGLE)** và **Kết xuất bằng CPU** (tự fallback khi driver GPU lỗi).
 - **🎮 Cài phím chơi game trực tiếp trên màn hình (Windows · Không cần Root):** Bấm **`⌨ Cài phím`** (hoặc phím tắt **`F11`**) để kéo thả vòng di chuyển **WASD** và nút **Chạm / Vuốt** vào đúng vị trí skill; có sẵn mẫu nhanh **MOBA / FPS / RPG**, tự lưu & tự kích hoạt theo từng tên gói game (`F1` tạm dừng khi gõ chat, `F2` ẩn/hiện ký hiệu phím, `Esc` hoặc `✕ Tắt phím` để đóng gọn).
 - **⚡ Chống lag treo game dài giờ:** Hiển thị RAM thực tế (`RAM X.X GB`) trên từng máy đang chạy, nút **`🧹 Dọn RAM`** xả cache nền không tắt game và chế độ **`🌙 Treo game (Eco)`** giảm sáng + tự động dọn RAM mỗi 30 phút.

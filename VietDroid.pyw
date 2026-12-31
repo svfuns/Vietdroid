@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import ctypes
 import json
@@ -30,6 +31,9 @@ from boot_model import profile_ramdisk
 from proxy_bridge import LocalProxyBridge, LocalSocksBridge, PROXY_MODES, PROXY_MODE_LABELS, parse_proxy, test_proxy
 from radio import RadioProfile, system_with_imei
 from updater import UpdateCancelled, check_for_update, download_update
+import i18n
+import multi_sync
+import mcp_server
 
 if IS_WINDOWS:
     import msvcrt
@@ -41,7 +45,7 @@ else:
 
 
 APP_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-APP_VERSION = '1.23.12.12.16.19'
+APP_VERSION = '1.23.12.12.16.20'
 APP_COPYRIGHT = '© 2026 Vietdroid.com'
 CPU_ARCH = 'arm64' if ANDROID_ABI == 'arm64-v8a' else 'x86_64'
 if IS_WINDOWS:
@@ -95,6 +99,25 @@ if IS_WINDOWS:
         wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT
     )
     USER32.SetWindowPos.restype = wintypes.BOOL
+    USER32.IsWindow.argtypes = (wintypes.HWND,)
+    USER32.IsWindow.restype = wintypes.BOOL
+    USER32.IsWindowVisible.argtypes = (wintypes.HWND,)
+    USER32.IsWindowVisible.restype = wintypes.BOOL
+    USER32.IsIconic.argtypes = (wintypes.HWND,)
+    USER32.IsIconic.restype = wintypes.BOOL
+    USER32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    USER32.GetWindowRect.restype = wintypes.BOOL
+    USER32.GetClientRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    USER32.GetClientRect.restype = wintypes.BOOL
+    USER32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+    USER32.GetWindowLongW.restype = ctypes.c_long
+    USER32.SetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int, ctypes.c_long)
+    USER32.SetWindowLongW.restype = ctypes.c_long
+    USER32.ShowWindow.argtypes = (wintypes.HWND, ctypes.c_int)
+    USER32.ShowWindow.restype = wintypes.BOOL
+    USER32.SetForegroundWindow.argtypes = (wintypes.HWND,)
+    USER32.SetForegroundWindow.restype = wintypes.BOOL
+    USER32.GetForegroundWindow.restype = wintypes.HWND
     _ENUM_WIN_PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     try:
         SHCORE = ctypes.WinDLL('shcore')
@@ -210,6 +233,32 @@ if IS_WINDOWS:
         ]
 
 
+def host_memory_status():
+    """Return {'total_mb', 'avail_phys_mb', 'avail_commit_mb', 'load_pct'} safely across platforms."""
+    if IS_WINDOWS:
+        status = MemoryStatusEx()
+        status.dwLength = ctypes.sizeof(MemoryStatusEx)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return {
+                'total_mb': int(status.ullTotalPhys // (1024 * 1024)),
+                'avail_phys_mb': int(status.ullAvailPhys // (1024 * 1024)),
+                'avail_commit_mb': int(status.ullAvailPageFile // (1024 * 1024)),
+                'load_pct': int(status.dwMemoryLoad),
+            }
+        return {'total_mb': 0, 'avail_phys_mb': 0, 'avail_commit_mb': 0, 'load_pct': 0}
+    total = host_memory_mb()
+    avail = 0
+    if IS_LINUX:
+        with contextlib.suppress(OSError):
+            for ln in Path('/proc/meminfo').read_text(encoding='utf-8', errors='replace').splitlines():
+                if ln.startswith('MemAvailable:'):
+                    parts = ln.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        avail = int(parts[1]) // 1024
+                    break
+    return {'total_mb': total, 'avail_phys_mb': avail, 'avail_commit_mb': avail, 'load_pct': 0}
+
+
 def host_memory_mb():
     if IS_WINDOWS:
         status = MemoryStatusEx()
@@ -258,7 +307,7 @@ class Profile(NamedTuple):
 PROFILES = {
     'Treo nhiều máy': Profile(2, 3072, 360, 160, 20, False, True),
     'Siêu nhẹ': Profile(2, 2048, 360, 160, 30, False, True),
-    'Mượt': Profile(4, 3072, 480, 214, 45, True, False),
+    'Mượt': Profile(4, 3072, 480, 214, 60, True, False),
     'Chơi game': Profile(6, 4096, 720, 320, 60, True, False),
     'Tối đa': Profile(0, 0, 0, 640, 120, True, False, True),
 }
@@ -597,7 +646,7 @@ def _emulator_capabilities(emulator_path):
     cached = _EMU_CAPS_CACHE.get(key)
     if cached is not None:
         return cached
-    caps = {'crash_report_mode': False, 'features': set()}
+    caps = {'crash_report_mode': False, 'allow_host_audio': False, 'features': set()}
     emu_path = Path(emulator_path)
     if emu_path.is_file():
         # 1. Read lib/advancedFeatures.ini (instant, 0ms) to know exact supported -feature names
@@ -607,7 +656,7 @@ def _emulator_capabilities(emulator_path):
                 s = ln.strip()
                 if s and not s.startswith('#') and '=' in s:
                     caps['features'].add(s.split('=', 1)[0].strip())
-        # 2. Check -help-all for -crash-report-mode (added in Emulator 37.x; absent in 36.x)
+        # 2. Check -help-all for supported CLI flags across Emulator 35.x / 36.x / 37.x
         try:
             proc = subprocess.run(
                 [str(emu_path), '-help-all'],
@@ -616,8 +665,10 @@ def _emulator_capabilities(emulator_path):
             )
             help_text = (proc.stdout or '') + (proc.stderr or '')
             caps['crash_report_mode'] = '-crash-report-mode' in help_text
+            caps['allow_host_audio'] = '-allow-host-audio' in help_text
         except (OSError, subprocess.SubprocessError):
             caps['crash_report_mode'] = False
+            caps['allow_host_audio'] = False
     _EMU_CAPS_CACHE[key] = caps
     return caps
 
@@ -839,6 +890,21 @@ class Android:
         if self.graphics not in GRAPHICS:
             self.graphics = 'Tự động'
         self.audio = settings.get('audio', PROFILES[self.profile].audio) is True
+        self.mic_enabled = True
+        self.camera_front = 'auto'
+        self.camera_back = 'auto'
+        raw_tags = settings.get('tags', [])
+        if isinstance(raw_tags, list):
+            self.tags = [str(x).strip()[:24] for x in raw_tags if str(x).strip()][:8]
+        else:
+            self.tags = []
+        self.clipboard_sync = True
+        self.mcp_enabled = settings.get('mcp_enabled') is True
+        self.fullscreen = False
+        self._pre_fullscreen = None
+        self._fullscreen_monitor = None
+        self._fs_last_orient = None
+        self._fs_last_rescale_at = 0.0
         saved_storage = settings.get('storage_gb', DEFAULT_STORAGE_GB)
         try:
             saved_storage = int(saved_storage)
@@ -866,6 +932,12 @@ class Android:
         self.booted = False
         self.eco_mode = False
         self.always_on_top = False
+        self.fullscreen = False
+        self._pre_fullscreen = None
+        self._fullscreen_monitor = None
+        self._fs_last_orient = None
+        self._fs_last_rescale_at = 0.0
+        self._applied_priority = None
         self._ramdisk_patched = False
         self.last_ram_clean = 0.0
         self.awaiting_ui = False
@@ -876,6 +948,8 @@ class Android:
         self.emulator_window = None
         self.emulator_thread = 0
         self.busy = False
+        self.headless_task = False
+        self._applied_priority = None
         self.gpu_fallback_tried = False
         self._ramdisk_patched = False
         self.probe = None
@@ -921,6 +995,10 @@ class Android:
             settings['proxy_mode'] = self.proxy_mode
         if self.proxy_address:
             settings['proxy_address'] = self.proxy_address
+        if self.tags:
+            settings['tags'] = list(self.tags)
+        if self.mcp_enabled:
+            settings['mcp_enabled'] = True
         return settings
 
     @contextlib.contextmanager
@@ -1029,9 +1107,15 @@ class Android:
         return min(profile.cores, DEVICE_MODELS[self.model_id].cpu_cores, host_cores)
 
     def allocated_memory(self, profile):
+        mem = host_memory_status()
+        ram_mb = mem['total_mb'] or host_memory_mb()
+        avail_phys = mem['avail_phys_mb']
         if not profile.unlimited and profile.memory > 0:
+            # Give Balanced ('Mượt') 4 GB RAM on >= 12 GB hosts when >= 5.5 GB physical RAM is free
+            if profile.memory == 3072 and profile.max_refresh_rate >= 60 and ram_mb >= 12288:
+                if avail_phys <= 0 or avail_phys >= 5500:
+                    return 4096
             return profile.memory
-        ram_mb = host_memory_mb()
         if ram_mb <= 0:
             return 8192
         # Allocate up to ~75% of host RAM, capped at 12 GB (optimal ceiling for Android 14 x86_64)
@@ -1100,16 +1184,36 @@ class Android:
     def _file_disk_bytes(path):
         try:
             if IS_WINDOWS:
-                hi = ctypes.c_ulong(0)
-                lo = ctypes.windll.kernel32.GetCompressedFileSizeW(str(path), ctypes.byref(hi))
+                k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+                fn = k32.GetCompressedFileSizeW
+                fn.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32)]
+                fn.restype = ctypes.c_uint32
+                hi = ctypes.c_uint32(0)
+                ctypes.set_last_error(0)
+                lo = int(fn(str(path), ctypes.byref(hi)))
                 if lo != 0xFFFFFFFF or ctypes.get_last_error() == 0:
-                    return (hi.value << 32) | lo
+                    return (int(hi.value) << 32) | (lo & 0xFFFFFFFF)
             st = path.stat()
             if hasattr(st, 'st_blocks'):
-                return st.st_blocks * 512
-            return st.st_size
+                return max(0, int(st.st_blocks) * 512)
+            return max(0, int(st.st_size))
         except OSError:
             return 0
+
+    def actual_storage_gb(self):
+        """Read true virtual partition capacity (GB) from QCOW2 header in <0.1ms (works even while VM runs)."""
+        qcow = self.device_dir / 'userdata-qemu.img.qcow2'
+        if qcow.is_file():
+            try:
+                with qcow.open('rb') as fh:
+                    hdr = fh.read(32)
+                if len(hdr) >= 32 and hdr[:4] == b'QFI\xfb':
+                    vsize = int.from_bytes(hdr[24:32], 'big')
+                    if vsize >= 1024 ** 3:
+                        return max(1, int(round(vsize / (1024 ** 3))))
+            except OSError:
+                pass
+        return int(self.storage_gb)
 
     def disk_usage_bytes(self):
         if not self.device_dir.is_dir():
@@ -1227,11 +1331,49 @@ class Android:
         ram_txt = f' · RAM hiện tại {ram_now / 1024:.1f} GB' if ram_now else ''
         return True, f'Đã xả cache & dọn {trimmed} tiến trình nền (giữ nguyên game đang mở){ram_txt}.'
 
+    def detect_actual_gpu_mode(self):
+        """Inspect current emulator log to detect if GPU unexpectedly fell back to slow CPU software rendering."""
+        if self.graphics in ('Phần mềm ổn định (SwANGLE - CPU)', 'Kết xuất bằng CPU'):
+            return 'software_selected'
+        try:
+            if not self.log.is_file():
+                return 'unknown'
+            with self.log.open('r', encoding='utf-8', errors='replace') as fh:
+                head = fh.read(32768).lower()
+            if any(k in head for k in (
+                'falling back to software',
+                'swiftshader_indirect',
+                'gpu mode swiftshader',
+                'renderer: google swiftshader',
+                'renderer: llvmpipe',
+                'failed to initialize host gpu',
+            )):
+                return 'cpu_fallback'
+            return 'gpu'
+        except OSError:
+            return 'unknown'
+
+    def apply_performance_tuning(self):
+        """One-shot safe Android guest tuning after boot: 2x snappier animations, native app freezer, less logging."""
+        if not self.running or not self.booted or not self.serial:
+            return False
+        anim = '0' if self.eco_mode else '0.5'
+        cmds = (
+            f'settings put global window_animation_scale {anim}',
+            f'settings put global transition_animation_scale {anim}',
+            f'settings put global animator_duration_scale {anim}',
+            'settings put global cached_apps_freezer enabled',
+            'settings put global activity_starts_logging_enabled 0',
+            'settings put secure send_action_app_error 0',
+        )
+        code, _ = self.command('shell', '; '.join(cmds), timeout=8)
+        return code == 0
+
     def set_eco_mode(self, enabled):
         if not self.running or not self.booted or not self.serial:
             return False, 'Máy ảo chưa khởi động xong để bật chế độ Treo game.'
         enabled = bool(enabled)
-        scale = '0' if enabled else '1'
+        scale = '0' if enabled else '0.5'
         bright = '15' if enabled else '180'
         cmds = (
             f'settings put global window_animation_scale {scale}',
@@ -1546,7 +1688,7 @@ class Android:
             return -1, 'Đã hết thời gian chờ Android phản hồi.'
         return result.returncode, result.stdout.strip()
 
-    def start(self, profile, graphics, audio, cold_boot=False):
+    def start(self, profile, graphics, audio, cold_boot=False, headless=False):
         if not self.installed:
             mode_labels = {
                 'android_tv': 'Android TV 14',
@@ -1643,7 +1785,14 @@ class Android:
                             if raw_sz.endswith('G') and raw_sz[:-1].isdigit():
                                 prev_storage_gb = int(raw_sz[:-1])
                             break
-            hardware_changed = self.configure(profile, graphics)
+            cam_front, cam_back = self._auto_camera_modes(headless=False)
+            hardware_changed = self.configure(
+                profile, graphics,
+                camera_front=cam_front,
+                camera_back=cam_back,
+                audio_output=bool(audio),
+                audio_input=bool(not self.is_tv),
+            )
             self._clear_saved_window_pos()
             userdata_img = self.device_dir / 'userdata-qemu.img'
             needs_partition_alloc = (not userdata_img.is_file()) or (self.storage_gb > prev_storage_gb > 0)
@@ -1696,7 +1845,10 @@ class Android:
             caps = _emulator_capabilities(self.emulator)
             avail_features = caps['features']
             feature_flags = ['-WiFiPacketStream']
-            for opt_off in ('GLPipeChecksum', 'Uwb', 'NetsimWebUi'):
+            for opt_off in (
+                'GLPipeChecksum', 'Uwb', 'NetsimWebUi',
+                'XrModeUI', 'XrDimming', 'XrHandAndEyePointers', 'XrStatusLed', 'Nfc',
+            ):
                 if opt_off in avail_features:
                     feature_flags.append(f'-{opt_off}')
             # On Windows/Linux: disable Vulkan unless explicitly selected (prevents RTX/driver WebView glitches);
@@ -1732,16 +1884,29 @@ class Android:
                 arguments.append('-no-snapshot-load')
             if mem_mb < 2560:
                 arguments.append('-lowram')
-            if not audio:
-                arguments.append('-no-audio')
+            if headless:
+                arguments.extend(('-no-window', '-no-audio', '-no-boot-anim', '-camera-front', 'none', '-camera-back', 'none'))
+            else:
+                if not self.is_tv and caps.get('allow_host_audio'):
+                    arguments.append('-allow-host-audio')
+                if cam_front and cam_front != 'none':
+                    arguments.extend(('-camera-front', cam_front))
+                if cam_back and cam_back != 'none':
+                    arguments.extend(('-camera-back', cam_back))
             if radio_disk is not None:
                 arguments.extend(('-qemu', '-set', f'drive.system.file={radio_disk.as_posix()}',
                                   '-set', 'drive.system.format=qcow2'))
             try:
                 self.log.parent.mkdir(parents=True, exist_ok=True)
                 with self.log.open('wb') as log:
-                    self.process = self.launch_engine(arguments, log, prefer_discrete_gpu=(gpu_arg in ('host', 'auto')))
-                _set_process_priority(self.process, self._preferred_priority_level(profile))
+                    self.process = self.launch_engine(
+                        arguments, log,
+                        prefer_discrete_gpu=(gpu_arg in ('host', 'auto')),
+                        headless=headless,
+                    )
+                prio = self._preferred_priority_level(profile)
+                _set_process_priority(self.process, prio)
+                self._applied_priority = prio
             except OSError:
                 release_port(port)
                 raise
@@ -1758,7 +1923,7 @@ class Android:
         self.started = time.monotonic()
         self.reconnected = False
 
-    def launch_engine(self, arguments, log, prefer_discrete_gpu=True):
+    def launch_engine(self, arguments, log, prefer_discrete_gpu=True, headless=False):
         def spawn(args, env, executable=None, cwd=None):
             str_args = [str(arg) for arg in args]
             if IS_WINDOWS:
@@ -1778,6 +1943,14 @@ class Android:
 
         launcher = self.emulator.parent
         libraries = launcher / 'lib64'
+        if headless:
+            headless_exe = launcher / 'qemu' / 'windows-x86_64' / 'qemu-system-x86_64-headless.exe'
+            if headless_exe.is_file():
+                paths = (libraries / 'vulkan', libraries / 'gles_swiftshader', libraries, headless_exe.parent, launcher)
+                env = dict(self.env, ANDROID_EMULATOR_LAUNCHER_DIR=str(launcher), LC_ALL='C',
+                           PATH=os.pathsep.join((*map(str, paths), self.env.get('PATH', ''))))
+                return spawn([headless_exe, *arguments[1:]], env, cwd=launcher)
+            return spawn(arguments, self.env, cwd=launcher)
         qt = libraries / 'qt'
         original = launcher / 'qemu' / 'windows-x86_64' / 'qemu-system-x86_64.exe'
         if prefer_discrete_gpu and original.is_file():
@@ -1805,7 +1978,7 @@ class Android:
         # Keep the SDK's executable and DLLs intact. The process image uses the hard link,
         # while argv[0] and the library paths let QEMU find the original runtime files.
         paths = (qt / 'lib', qt / 'bin', libraries / 'vulkan', libraries / 'gles_swiftshader',
-                 libraries, original.parent, launcher)
+                 libraries, launcher / 'bin64', original.parent, launcher)
         env = dict(self.env, ANDROID_EMULATOR_LAUNCHER_DIR=str(launcher), QT_PLUGIN_PATH=str(qt / 'plugins'),
                    QT_QPA_PLATFORM_PLUGIN_PATH=str(qt / 'plugins' / 'platforms'), LC_ALL='C',
                    PATH=os.pathsep.join((*map(str, paths), self.env.get('PATH', ''))))
@@ -1830,7 +2003,17 @@ class Android:
                 self.engine_alias.unlink(missing_ok=True)
             self.engine_alias = None
 
-    def configure(self, profile, graphics):
+    def _auto_camera_modes(self, headless=False):
+        if headless or self.is_tv:
+            return 'none', 'none'
+        cams = list_pc_webcams(self.sdk)
+        if len(cams) >= 2:
+            return cams[0]['id'], cams[1]['id']
+        if len(cams) == 1:
+            return cams[0]['id'], cams[0]['id']
+        return 'emulated', 'emulated'
+
+    def configure(self, profile, graphics, camera_front=None, camera_back=None, audio_output=None, audio_input=None):
         self._check_avd_api_conflict()
         if self.avd_home == AVDS:
             self.device_dir.mkdir(parents=True, exist_ok=True)
@@ -1851,6 +2034,10 @@ class Android:
             'hw.lcd.density': display.density, 'hw.lcd.vsync': display.refresh_rate,
             'hw.dPad': 'yes' if self.is_tv else 'no', 'hw.trackBall': 'no',
             'hw.sensors.pressure': 'yes' if model.barometer else 'no',
+            'hw.sensors.magnetic_field': 'no',
+            'hw.sensors.proximity': 'no',
+            'hw.sensors.light': 'no',
+            'hw.sensors.hinge': 'no',
         }
         tag_map = {
             'android_tv': ('android-tv', 'Android TV'),
@@ -1861,6 +2048,12 @@ class Android:
         }
         tag_id, tag_display = tag_map[self.image_mode]
         data_size = f'{self.storage_gb}G'
+        if camera_front is None or camera_back is None:
+            auto_f, auto_b = self._auto_camera_modes(headless=False)
+            camera_front = auto_f if camera_front is None else camera_front
+            camera_back = auto_b if camera_back is None else camera_back
+        want_audio_in = (not self.is_tv) if audio_input is None else bool(audio_input)
+        want_audio_out = self.audio if audio_output is None else bool(audio_output)
         config = {
             'AvdId': self.device, 'avd.ini.displayname': f'VietDroid - {self.name}', 'avd.ini.encoding': 'UTF-8',
             'abi.type': self.image_abi,
@@ -1871,7 +2064,9 @@ class Android:
             'hw.initialOrientation': 'Landscape' if (self.is_tablet or self.is_tv) else 'Portrait',
             'hw.keyboard': 'yes', 'hw.mainKeys': 'no',
             'hw.device.name': self.model_id, 'hw.device.manufacturer': model.manufacturer,
-            'hw.camera.back': 'none', 'hw.camera.front': 'none',
+            'hw.audioInput': 'yes' if want_audio_in else 'no',
+            'hw.audioOutput': 'yes' if want_audio_out else 'no',
+            'hw.camera.back': camera_back or 'none', 'hw.camera.front': camera_front or 'none',
             'disk.dataPartition.size': data_size,
             'showDeviceFrame': 'no', 'skin.dynamic': 'yes',
             'PlayStore.enabled': 'false' if (self.root_mode and not self.is_tv) else 'true',
@@ -1886,7 +2081,14 @@ class Android:
         write_config(config_path, config)
         write_config(self.avd_home / f'{self.device}.ini',
                      {'avd.ini.encoding': 'UTF-8', 'path': self.device_dir, 'target': f'android-{self.api_level}'})
-        tracked = {**hardware, 'image.sysdir.1': self.image_dir, 'tag.id': config['tag.id']}
+        tracked = {
+            **hardware,
+            'image.sysdir.1': self.image_dir,
+            'tag.id': config['tag.id'],
+            'hw.audioInput': config['hw.audioInput'],
+            'hw.camera.front': config['hw.camera.front'],
+            'hw.camera.back': config['hw.camera.back'],
+        }
         return any(f'{key}={value}' not in previous for key, value in tracked.items())
 
     def command(self, *arguments, timeout=4):
@@ -2124,6 +2326,12 @@ class Android:
         self.booted = False
         self.eco_mode = False
         self.always_on_top = False
+        self.fullscreen = False
+        self._pre_fullscreen = None
+        self._fullscreen_monitor = None
+        self._fs_last_orient = None
+        self._fs_last_rescale_at = 0.0
+        self._applied_priority = None
         self._ramdisk_patched = False
         self.last_ram_clean = 0.0
         self.awaiting_ui = False
@@ -2149,9 +2357,15 @@ class Android:
     def window_handle(self):
         if not IS_WINDOWS or self.port is None:
             return None
-        if self.emulator_window and USER32.GetWindowThreadProcessId(self.emulator_window, None) == self.emulator_thread:
+        if (
+            self.emulator_window
+            and USER32.IsWindow(self.emulator_window)
+            and USER32.GetWindowThreadProcessId(self.emulator_window, None) == self.emulator_thread
+        ):
             return self.emulator_window
         window = USER32.FindWindowW(None, f'Android Emulator - {self.device}:{self.port}')
+        if not window:
+            window = USER32.FindWindowW(None, f'VietDroid_{self.name}')
         self.emulator_window = wintypes.HWND(window) if window else None
         self.emulator_thread = USER32.GetWindowThreadProcessId(self.emulator_window, None) if window else 0
         return self.emulator_window
@@ -2200,8 +2414,8 @@ class Android:
             if now - getattr(self, '_centered_at', now) >= 4.5 or self.booted:
                 self.window_centered = True
 
-    def _emulator_sibling_toolbars(self, main_hwnd):
-        """Find visible Qt side toolbar windows belonging to the same emulator PID."""
+    def _emulator_sibling_toolbars(self, main_hwnd, include_hidden=False):
+        """Find Qt side toolbar windows belonging to the same emulator PID."""
         if not IS_WINDOWS or not main_hwnd:
             return []
         main_pid = wintypes.DWORD(0)
@@ -2216,7 +2430,9 @@ class Android:
 
         def _cb(hwnd, _lp):
             hval = getattr(hwnd, 'value', hwnd) or 0
-            if hval == main_val or not USER32.IsWindowVisible(hwnd) or USER32.IsIconic(hwnd):
+            if hval == main_val or USER32.IsIconic(hwnd):
+                return True
+            if not include_hidden and not USER32.IsWindowVisible(hwnd):
                 return True
             pid = wintypes.DWORD(0)
             USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
@@ -2228,7 +2444,7 @@ class Android:
             w = int(rc.right - rc.left)
             h = int(rc.bottom - rc.top)
             if 26 <= w <= 110 and h >= 180 and h > w * 2.2:
-                if (main_rc.right - 24) <= rc.left <= (main_rc.right + 48):
+                if include_hidden or ((main_rc.right - 24) <= rc.left <= (main_rc.right + 48)):
                     found.append(wintypes.HWND(hval))
             return True
 
@@ -2260,6 +2476,603 @@ class Android:
 
     def toggle_always_on_top(self):
         return self.set_always_on_top(not self.always_on_top)
+
+    def _compute_fullscreen_rect(self, win, mon_rect):
+        """Fit Emulator window to monitor preserving its Android aspect ratio and centering cleanly."""
+        mx, my, mw, mh = mon_rect
+        cr = wintypes.RECT()
+        cw = ch = 0
+        if USER32.GetClientRect(win, ctypes.byref(cr)):
+            cw = int(cr.right - cr.left)
+            ch = int(cr.bottom - cr.top)
+        if cw < 120 or ch < 120:
+            wr = wintypes.RECT()
+            if USER32.GetWindowRect(win, ctypes.byref(wr)):
+                cw = int(wr.right - wr.left)
+                ch = int(wr.bottom - wr.top)
+        if cw < 120 or ch < 120:
+            return mx, my, mw, mh
+        scale = min(mw / float(cw), mh / float(ch))
+        fit_w = max(240, min(mw, int(round(cw * scale))))
+        fit_h = max(240, min(mh, int(round(ch * scale))))
+        fit_x = mx + (mw - fit_w) // 2
+        fit_y = my + (mh - fit_h) // 2
+        return fit_x, fit_y, fit_w, fit_h
+
+    def sync_fullscreen_layout(self, force_scale=False):
+        """Keep borderless fullscreen Emulator fitted & dead-center (also adapts cleanly after Rotate)."""
+        if not IS_WINDOWS or not self.running or not self.fullscreen:
+            return
+        mon_rect = self._fullscreen_monitor
+        if not mon_rect:
+            return
+        win = self.window_handle()
+        if not win or not USER32.IsWindow(win) or USER32.IsIconic(win):
+            return
+        mx, my, mw, mh = mon_rect
+        rc = wintypes.RECT()
+        if not USER32.GetWindowRect(win, ctypes.byref(rc)):
+            return
+        ax, ay = int(rc.left), int(rc.top)
+        aw = max(1, int(rc.right - rc.left))
+        ah = max(1, int(rc.bottom - rc.top))
+        orient = 'land' if aw > ah else 'port'
+        now = time.monotonic()
+        orient_changed = (self._fs_last_orient is not None and orient != self._fs_last_orient)
+        need_rescale = force_scale or orient_changed or (
+            aw < mw - 24 and ah < mh - 24 and (now - self._fs_last_rescale_at) >= 0.8
+        )
+        if need_rescale and (force_scale or (now - self._fs_last_rescale_at) >= 0.45):
+            self._fs_last_orient = orient
+            self._fs_last_rescale_at = now
+            fx, fy, fw, fh = self._compute_fullscreen_rect(win, mon_rect)
+            USER32.SetWindowPos(
+                win, None, fx, fy, fw, fh,
+                0x0014 | 0x0040,  # SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW
+            )
+            return
+        self._fs_last_orient = orient
+        cx = mx + (mw - aw) // 2
+        cy = my + (mh - ah) // 2
+        if abs(ax - cx) > 3 or abs(ay - cy) > 3:
+            USER32.SetWindowPos(
+                win, None, cx, cy, 0, 0,
+                0x0015,  # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+            )
+
+    def set_fullscreen(self, enabled):
+        """Toggle Cinema borderless Fullscreen centered on active monitor (restores window & toolbars cleanly)."""
+        if not IS_WINDOWS:
+            raise RuntimeError('Chế độ Fullscreen tràn viền hiện mới hỗ trợ trên Windows.')
+        if not self.running:
+            raise RuntimeError('Hãy khởi động máy ảo trước khi bật Toàn màn hình.')
+        win = self.window_handle()
+        if not win or not USER32.IsWindow(win):
+            raise RuntimeError('Chưa tìm thấy cửa sổ máy ảo — hãy chờ thêm vài giây.')
+        enabled = bool(enabled)
+        if enabled == self.fullscreen:
+            return self.fullscreen, ('Đang ở chế độ Toàn màn hình.' if enabled else 'Đã thoát Toàn màn hình.')
+
+        GWL_STYLE = -16
+        WS_CAPTION = 0x00C00000
+        WS_THICKFRAME = 0x00040000
+        WS_MINIMIZEBOX = 0x00020000
+        WS_MAXIMIZEBOX = 0x00010000
+        WS_SYSMENU = 0x00080000
+        SWP_FRAMECHANGED = 0x0020
+        SWP_SHOWWINDOW = 0x0040
+        SW_HIDE = 0
+        SW_RESTORE = 9
+        SW_SHOWNOACTIVATE = 4
+
+        if enabled:
+            if USER32.IsIconic(win):
+                USER32.ShowWindow(win, SW_RESTORE)
+            orig_style = int(USER32.GetWindowLongW(win, GWL_STYLE))
+            rc = wintypes.RECT()
+            USER32.GetWindowRect(win, ctypes.byref(rc))
+            mon = USER32.MonitorFromWindow(win, 2)  # MONITOR_DEFAULTTONEAREST
+            minfo = MonitorInfo(ctypes.sizeof(MonitorInfo))
+            if not USER32.GetMonitorInfoW(mon, ctypes.byref(minfo)):
+                raise RuntimeError('Không đọc được kích thước màn hình hiện tại.')
+            m_rc = minfo.monitor
+            w_rc = minfo.work
+            mon_rect = (
+                int(m_rc.left), int(m_rc.top),
+                max(640, int(m_rc.right - m_rc.left)),
+                max(480, int(m_rc.bottom - m_rc.top)),
+            )
+            work_rect = (
+                int(w_rc.left), int(w_rc.top),
+                max(640, int(w_rc.right - w_rc.left)),
+                max(480, int(w_rc.bottom - w_rc.top)),
+            )
+            toolbars = self._emulator_sibling_toolbars(win)
+            for tb in toolbars:
+                with contextlib.suppress(Exception):
+                    USER32.ShowWindow(tb, SW_HIDE)
+            fit_x, fit_y, fit_w, fit_h = self._compute_fullscreen_rect(win, mon_rect)
+            self._pre_fullscreen = (
+                orig_style,
+                int(rc.left), int(rc.top),
+                max(200, int(rc.right - rc.left)),
+                max(200, int(rc.bottom - rc.top)),
+                [int(getattr(tb, 'value', tb) or 0) for tb in toolbars],
+                mon_rect,
+                work_rect,
+            )
+            self._fullscreen_monitor = mon_rect
+            self._fs_last_orient = 'land' if fit_w > fit_h else 'port'
+            self._fs_last_rescale_at = time.monotonic()
+
+            u_new = (orig_style & 0xFFFFFFFF) & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU)
+            USER32.SetWindowLongW(win, GWL_STYLE, ctypes.c_long(u_new).value)
+            hwnd_after = wintypes.HWND(-1 if self.always_on_top else 0)  # HWND_TOPMOST or HWND_TOP
+            USER32.SetWindowPos(
+                win, hwnd_after,
+                fit_x, fit_y, fit_w, fit_h,
+                SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+            )
+            USER32.SetForegroundWindow(win)
+            self.fullscreen = True
+
+            # Follow-up center check after Qt finishes its async resizeEvent
+            def _post_center():
+                time.sleep(0.11)
+                with contextlib.suppress(Exception):
+                    self.sync_fullscreen_layout(force_scale=False)
+
+            threading.Thread(target=_post_center, daemon=True).start()
+            return True, 'Đã bật Toàn màn hình (nhấn Alt+Enter, F12 hoặc nút Thoát góc phải trên).'
+
+        saved = self._pre_fullscreen
+        self._pre_fullscreen = None
+        self._fullscreen_monitor = None
+        self._fs_last_orient = None
+        self.fullscreen = False
+        if saved:
+            orig_style, left, top, w, h, tb_ints = saved[:6]
+            work_rect = saved[7] if len(saved) >= 8 else None
+            cur_rc = wintypes.RECT()
+            cur_w, cur_h = w, h
+            if USER32.GetWindowRect(win, ctypes.byref(cur_rc)):
+                cur_w = max(1, int(cur_rc.right - cur_rc.left))
+                cur_h = max(1, int(cur_rc.bottom - cur_rc.top))
+            # If user rotated screen while in fullscreen, swap restored dimensions cleanly
+            if (cur_w > cur_h) != (w > h):
+                w, h = h, w
+                if work_rect:
+                    wl, wt, ww, wh = work_rect
+                    left = wl + max(0, (ww - w) // 2)
+                    top = wt + max(0, (wh - h) // 2)
+            elif work_rect:
+                wl, wt, ww, wh = work_rect
+                w = min(w, ww)
+                h = min(h, wh)
+                left = max(wl, min(wl + ww - w, left))
+                top = max(wt, min(wt + wh - h, top))
+
+            USER32.SetWindowLongW(win, GWL_STYLE, ctypes.c_long(orig_style).value)
+            hwnd_after = wintypes.HWND(-1 if self.always_on_top else -2)
+            USER32.SetWindowPos(win, hwnd_after, left, top, w, h, SWP_FRAMECHANGED | SWP_SHOWWINDOW)
+            with contextlib.suppress(Exception):
+                USER32.RedrawWindow(win, None, None, 0x0581)  # RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME | RDW_UPDATENOW
+            shown = set()
+            for tb_val in tb_ints:
+                if tb_val and USER32.IsWindow(wintypes.HWND(tb_val)):
+                    shown.add(tb_val)
+                    with contextlib.suppress(Exception):
+                        USER32.ShowWindow(wintypes.HWND(tb_val), SW_SHOWNOACTIVATE)
+            for tb in self._emulator_sibling_toolbars(win, include_hidden=True):
+                tb_val = int(getattr(tb, 'value', tb) or 0)
+                if tb_val and tb_val not in shown:
+                    with contextlib.suppress(Exception):
+                        USER32.ShowWindow(tb, SW_SHOWNOACTIVATE)
+            with contextlib.suppress(Exception):
+                USER32.SetForegroundWindow(win)
+
+            def _post_restore():
+                time.sleep(0.12)
+                if self.running and not self.fullscreen and USER32.IsWindow(win):
+                    with contextlib.suppress(Exception):
+                        USER32.SetWindowPos(win, None, 0, 0, 0, 0, 0x0037)  # SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+                        USER32.RedrawWindow(win, None, None, 0x0581)
+
+            threading.Thread(target=_post_restore, daemon=True).start()
+        return False, 'Đã thoát chế độ Toàn màn hình.'
+
+    def toggle_fullscreen(self):
+        return self.set_fullscreen(not self.fullscreen)
+
+    def push_files(self, file_paths):
+        """Push files from PC into Android VM: installs .apk/.xapk/.apkm/.apks, puts media in DCIM/VietDroid, others in Download/VietDroid."""
+        self.require_connection()
+        media_exts = {'.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.heic', '.mp4', '.mov', '.mkv', '.webm', '.mp3', '.wav', '.m4a'}
+        apk_exts = {'.apk', '.xapk', '.apkm', '.apks'}
+        pushed, installed, errors = [], [], []
+        for raw in file_paths:
+            p = Path(raw)
+            if not p.is_file():
+                continue
+            ext = p.suffix.lower()
+            try:
+                if ext in apk_exts:
+                    self.install(p)
+                    installed.append(p.name)
+                else:
+                    is_media = ext in media_exts
+                    remote_dir = '/sdcard/DCIM/VietDroid' if is_media else '/sdcard/Download/VietDroid'
+                    self.command('shell', 'mkdir', '-p', remote_dir, timeout=6)
+                    safe_name = re.sub(r'[^\w.\-\u00C0-\u1EF9 ]+', '_', p.name).strip() or f'file{ext}'
+                    remote_path = f'{remote_dir}/{safe_name}'
+                    code, out = self.command('push', str(p), remote_path, timeout=180)
+                    if code != 0:
+                        raise RuntimeError(out or 'adb push failed')
+                    if is_media:
+                        self.command(
+                            'shell', 'am', 'broadcast',
+                            '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE',
+                            '-d', f'file://{remote_path}',
+                            timeout=6,
+                        )
+                    pushed.append(p.name)
+            except Exception as exc:
+                errors.append(f'{p.name}: {exc}')
+        parts = []
+        if installed:
+            parts.append(f'Đã cài {len(installed)} ứng dụng ({", ".join(installed[:3])})')
+        if pushed:
+            parts.append(f'Đã chuyển {len(pushed)} tệp vào máy ảo (DCIM/Download · {", ".join(pushed[:3])})')
+        if errors:
+            parts.append(f'Lỗi {len(errors)} tệp: {errors[0]}')
+        if not parts:
+            return False, 'Không có tệp hợp lệ nào để chuyển vào máy ảo.'
+        return len(errors) == 0, ' · '.join(parts)
+
+    def get_screen_info(self):
+        """Return display geometry, orientation & HWND for Multi-Sync, Macro, and Arrange Grid."""
+        disp = self.display_settings(PROFILES.get(self.profile) or PROFILES['Mượt'])
+        w, h, rot = disp.width, disp.height, 0
+        if self.running and self.booted:
+            _pkg, fw, fh, frot = self.get_foreground_info()
+            if fw > 0 and fh > 0:
+                w, h, rot = fw, fh, frot
+        win = self.window_handle() if (IS_WINDOWS and self.running) else None
+        return {
+            'id': self.index,
+            'name': self.name,
+            'serial': self.serial or '',
+            'width': int(w),
+            'height': int(h),
+            'landscape': bool(w > h or rot in (1, 3)),
+            'hwnd': int(getattr(win, 'value', win) or 0) if win else 0,
+        }
+
+    def capture_screenshot_bytes(self):
+        self.require_connection()
+        kwargs = {'creationflags': NO_WINDOW_FLAGS} if IS_WINDOWS else {}
+        proc = subprocess.run(
+            [str(self.adb), '-s', self.serial, 'exec-out', 'screencap', '-p'],
+            env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=15, **kwargs,
+        )
+        if proc.returncode != 0 or not proc.stdout.startswith(b'\x89PNG'):
+            raise RuntimeError('Không chụp được màn hình máy ảo.')
+        return proc.stdout
+
+    def dump_ui_xml(self):
+        self.require_connection()
+        code, out = self.command('shell', 'uiautomator', 'dump', '/sdcard/vd_ui.xml', timeout=12)
+        if code != 0 and 'UI hierchary dumped' not in out and 'UI hierarchy dumped' not in out:
+            raise RuntimeError(out or 'Không đọc được cây giao diện UI.')
+        code2, xml_txt = self.command('shell', 'cat', '/sdcard/vd_ui.xml', timeout=10)
+        if code2 != 0 or '<hierarchy' not in xml_txt:
+            raise RuntimeError('Không tải được XML giao diện.')
+        return xml_txt
+
+    def input_utf8_text(self, text):
+        self.require_connection()
+        raw = str(text or '')
+        if not raw:
+            return
+        if all(32 <= ord(c) <= 126 for c in raw):
+            escaped = raw.replace('\\', '\\\\').replace(' ', '%s').replace('"', '\\"').replace("'", "\\'").replace('&', '\\&').replace(';', '\\;').replace('(', '\\(').replace(')', '\\)')
+            self.command('shell', 'input', 'text', escaped, timeout=8)
+            return
+        # UTF-8 / Vietnamese safe paste via Android clipboard + KEYCODE_PASTE (279)
+        self.set_android_clipboard(raw)
+        self.command('shell', 'input', 'keyevent', '279', timeout=5)
+
+    def get_android_clipboard(self):
+        if not self.running or not self.booted or not self.serial:
+            return ''
+        code, out = self.command('shell', 'cmd', 'clipboard', 'get-text', timeout=3)
+        if code == 0 and out and 'Error' not in out and 'Unknown command' not in out:
+            return out.strip()
+        return ''
+
+    def set_android_clipboard(self, text):
+        if not self.running or not self.booted or not self.serial:
+            return False
+        b64 = base64.b64encode(str(text).encode('utf-8')).decode('ascii')
+        cmd = f"printf '%s' '{b64}' | base64 -d | cmd clipboard set-text 2>/dev/null || true"
+        code, _ = self.command('shell', cmd, timeout=4)
+        return code == 0
+
+    def list_third_party_apps(self):
+        self.require_connection()
+        code, out = self.command('shell', 'pm', 'list', 'packages', '-3', timeout=10)
+        if code != 0:
+            return []
+        return sorted(ln.split(':', 1)[1].strip() for ln in out.splitlines() if ln.startswith('package:'))
+
+    @staticmethod
+    def _friendly_app_name(package):
+        known = {
+            'com.shopee.vn': 'Shopee',
+            'com.shopee.id': 'Shopee ID',
+            'com.shopee.th': 'Shopee TH',
+            'com.shopee.br': 'Shopee BR',
+            'com.zing.zalo': 'Zalo',
+            'com.facebook.katana': 'Facebook',
+            'com.facebook.orca': 'Messenger',
+            'com.facebook.lite': 'Facebook Lite',
+            'com.instagram.android': 'Instagram',
+            'com.ss.android.ugc.trill': 'TikTok',
+            'com.zhiliaoapp.musically': 'TikTok',
+            'org.telegram.messenger': 'Telegram',
+            'com.whatsapp': 'WhatsApp',
+            'com.lazada.android': 'Lazada',
+            'vn.tiki.app.tikiandroid': 'Tiki',
+            'com.grabtaxi.passenger': 'Grab',
+            'com.mservice.momotransfer': 'MoMo',
+            'com.garena.game.kgvn': 'Liên Quân Mobile',
+            'com.dts.freefireth': 'Free Fire',
+            'com.dts.freefiremax': 'Free Fire MAX',
+            'com.vng.pubgmobile': 'PUBG Mobile VN',
+            'com.tencent.ig': 'PUBG Mobile',
+            'com.roblox.client': 'Roblox',
+            'com.miHoYo.GenshinImpact': 'Genshin Impact',
+            'com.mobile.legends': 'Mobile Legends',
+            'com.supercell.clashofclans': 'Clash of Clans',
+            'com.netflix.mediaclient': 'Netflix',
+            'com.spotify.music': 'Spotify',
+            'com.v2ray.ang': 'v2rayNG',
+            'org.mozilla.firefox': 'Firefox',
+        }
+        if package in known:
+            return known[package]
+        parts = [p for p in str(package).split('.') if p and p.lower() not in ('com', 'org', 'net', 'io', 'vn', 'android', 'app', 'mobile', 'client', 'game', 'games')]
+        if not parts:
+            parts = str(package).split('.')[-1:]
+        pick = parts[-1] if len(parts[-1]) >= 3 else '_'.join(parts[-2:])
+        return re.sub(r'[_\-]+', ' ', pick).strip().title() or package
+
+    def list_installed_apps_detailed(self):
+        self.require_connection()
+        code, out = self.command('shell', 'pm', 'list', 'packages', '-3', '-f', timeout=15)
+        if code != 0:
+            return []
+        pkg_paths = {}
+        for ln in out.splitlines():
+            line = ln.strip()
+            if not line.startswith('package:'):
+                continue
+            rest = line[len('package:'):]
+            if '=' not in rest:
+                continue
+            apk_path, pkg = rest.rsplit('=', 1)
+            pkg = pkg.strip()
+            if re.fullmatch(r'[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+', pkg):
+                pkg_paths[pkg] = apk_path.strip()
+        if not pkg_paths:
+            return []
+
+        # 1. Try Android dumpsys diskstats for exact App + Data + Cache sizes (works without root!)
+        diskstats_sizes = {}
+        ds_code, ds_out = self.command('shell', 'dumpsys', 'diskstats', timeout=10)
+        if ds_code == 0 and ds_out:
+            def _parse_json_line(prefix):
+                for raw in ds_out.splitlines():
+                    s = raw.strip()
+                    if s.startswith(prefix):
+                        try:
+                            return json.loads(s[len(prefix):].strip())
+                        except Exception:
+                            return None
+                return None
+            pnames = _parse_json_line('Package Names:')
+            asizes = _parse_json_line('App Sizes:')
+            dsizes = _parse_json_line('App Data Sizes:')
+            csizes = _parse_json_line('Cache Sizes:')
+            if isinstance(pnames, list):
+                for idx_p, pname in enumerate(pnames):
+                    if pname not in pkg_paths:
+                        continue
+                    a_b = int(asizes[idx_p]) if isinstance(asizes, list) and idx_p < len(asizes) else 0
+                    d_b = int(dsizes[idx_p]) if isinstance(dsizes, list) and idx_p < len(dsizes) else 0
+                    c_b = int(csizes[idx_p]) if isinstance(csizes, list) and idx_p < len(csizes) else 0
+                    total_b = max(0, a_b) + max(0, d_b) + max(0, c_b)
+                    if total_b > 0:
+                        diskstats_sizes[pname] = total_b
+
+        # 2. Fallback / supplement via 1 fast batched `du -sk` for packages missing from diskstats
+        missing = [p for p in pkg_paths if p not in diskstats_sizes]
+        du_sizes = {}
+        if missing:
+            # Query APK dir + external Android/data + obb + media in a single shell invocation
+            cmds = []
+            for p in missing[:80]:
+                apk_dir = pkg_paths[p].rsplit('/', 1)[0] if '/' in pkg_paths[p] else ''
+                targets = []
+                if apk_dir and apk_dir.startswith('/data/app/'):
+                    targets.append(f'"{apk_dir}"')
+                targets.append(f'"/sdcard/Android/data/{p}"')
+                targets.append(f'"/sdcard/Android/obb/{p}"')
+                targets.append(f'"/sdcard/Android/media/{p}"')
+                cmds.append(f'k=$(du -sk {" ".join(targets)} 2>/dev/null | awk \'{{s+=$1}} END {{print s+0}}\'); echo "{p}|$k"')
+            du_code, du_out = self.command('shell', 'sh', '-c', '; '.join(cmds), timeout=20)
+            if du_code == 0 and du_out:
+                for ln in du_out.splitlines():
+                    if '|' in ln:
+                        p_name, kb_str = ln.strip().split('|', 1)
+                        try:
+                            du_sizes[p_name] = max(0, int(kb_str.strip())) * 1024
+                        except ValueError:
+                            pass
+
+        apps = []
+        for pkg in sorted(pkg_paths.keys()):
+            size_bytes = diskstats_sizes.get(pkg) or du_sizes.get(pkg, 0)
+            apps.append({
+                'package': pkg,
+                'name': self._friendly_app_name(pkg),
+                'size_bytes': int(size_bytes),
+                'size_mb': round(size_bytes / (1024 * 1024), 1),
+            })
+        apps.sort(key=lambda item: (-item['size_bytes'], item['name'].lower()))
+        self.save_cached_apps(apps)
+        return apps
+
+    @property
+    def _apps_cache_file(self):
+        return self.device_dir / 'vietdroid_apps_cache.json'
+
+    def save_cached_apps(self, apps):
+        try:
+            self.device_dir.mkdir(parents=True, exist_ok=True)
+            payload = {
+                'updated_at': int(time.time()),
+                'apps': list(apps or []),
+            }
+            self._apps_cache_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+        except OSError:
+            pass
+
+    def load_cached_apps(self):
+        try:
+            if not self._apps_cache_file.is_file():
+                return []
+            data = json.loads(self._apps_cache_file.read_text(encoding='utf-8'))
+            apps = data.get('apps') if isinstance(data, dict) else []
+            return apps if isinstance(apps, list) else []
+        except Exception:
+            return []
+
+    def uninstall_apps_offline_and_reclaim(self, packages):
+        """Boot VM truly headless (qemu-headless, zero window), uninstall apps + wipe OBB/cache + fstrim, stop VM & compact qcow2."""
+        if self.running and self.booted:
+            return self.uninstall_apps_and_reclaim(packages, compact_after=True)
+        started_headless = False
+        self.headless_task = True
+        try:
+            profile_obj = PROFILES.get(self.profile) or PROFILES['Mượt']
+            self.start(profile_obj, self.graphics or 'GPU của máy', False, cold_boot=False, headless=True)
+            started_headless = True
+            deadline = time.monotonic() + 140
+            boot_ok = False
+            while time.monotonic() < deadline:
+                if not self.running:
+                    return False, 'Không thể xóa ứng dụng lúc này.', []
+                if self.owns_endpoint():
+                    code, out = self.command('shell', 'getprop', 'sys.boot_completed', timeout=5)
+                    if code == 0 and out.strip() == '1':
+                        c2, st = self.command('shell', 'am', 'get-started-user-state', '0', timeout=5)
+                        if c2 == 0 and 'RUNNING_UNLOCKED' in st:
+                            boot_ok = True
+                            self.booted = True
+                            break
+                time.sleep(1.2)
+            if not boot_ok:
+                return False, 'Hết thời gian chờ xóa ứng dụng.', []
+            return self.uninstall_apps_and_reclaim(packages, compact_after=True)
+        finally:
+            if started_headless:
+                if self.running:
+                    with contextlib.suppress(Exception):
+                        self.stop()
+                if not self.running:
+                    with contextlib.suppress(Exception):
+                        self.reap()
+            self.headless_task = False
+
+    def uninstall_apps_and_reclaim(self, packages, compact_after=True):
+        self.require_connection()
+        clean_pkgs = []
+        for raw in (packages or []):
+            pkg = str(raw or '').strip()
+            if re.fullmatch(r'[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+', pkg) and pkg not in clean_pkgs:
+                clean_pkgs.append(pkg)
+        if not clean_pkgs:
+            return False, 'Chưa chọn ứng dụng nào để xóa.', []
+
+        removed = []
+        failed = []
+        for pkg in clean_pkgs:
+            with contextlib.suppress(Exception):
+                self.command('shell', 'am', 'force-stop', pkg, timeout=6)
+            with contextlib.suppress(Exception):
+                self.command('shell', 'pm', 'clear', pkg, timeout=10)
+            code, out = self.command('shell', 'pm', 'uninstall', pkg, timeout=25)
+            if code != 0 and 'Success' not in (out or ''):
+                code2, out2 = self.command('shell', 'pm', 'uninstall', '--user', '0', pkg, timeout=25)
+                if code2 == 0 or 'Success' in (out2 or ''):
+                    code = 0
+                else:
+                    out = out2 or out
+            # Wipe leftover external app data / OBB / media folders on sdcard
+            with contextlib.suppress(Exception):
+                self.command(
+                    'shell', 'rm', '-rf',
+                    f'/sdcard/Android/data/{pkg}',
+                    f'/sdcard/Android/obb/{pkg}',
+                    f'/sdcard/Android/media/{pkg}',
+                    timeout=12,
+                )
+            if code == 0 or 'Success' in (out or ''):
+                removed.append(pkg)
+            else:
+                failed.append(f'{pkg}: {out or "không gỡ được"}')
+
+        # Reclaim caches and issue TRIM inside Android so freed blocks can be reclaimed
+        with contextlib.suppress(Exception):
+            self.command('shell', 'pm', 'trim-caches', '999999999999', timeout=15)
+        with contextlib.suppress(Exception):
+            self.command('shell', 'sm', 'fstrim', timeout=20)
+
+        if not removed:
+            return False, 'Không gỡ được ứng dụng đã chọn: ' + '; '.join(failed[:3]), removed
+
+        # Update local cached app list immediately after removal
+        removed_set = set(removed)
+        cached = self.load_cached_apps()
+        if cached:
+            self.save_cached_apps([a for a in cached if a.get('package') not in removed_set])
+
+        summary = f'Đã xóa {len(removed)} ứng dụng ({", ".join(self._friendly_app_name(p) for p in removed[:4])}{"…" if len(removed) > 4 else ""}).'
+        if compact_after:
+            ok_c, msg_c = self.compact_disk()
+            if ok_c:
+                return True, f'{summary} {msg_c}', removed
+            return True, summary, removed
+        return True, summary, removed
+
+    def launch_package(self, package):
+        self.require_connection()
+        code, out = self.command('shell', 'monkey', '-p', package, '-c', 'android.intent.category.LAUNCHER', '1', timeout=10)
+        if code != 0:
+            raise RuntimeError(out or f'Không mở được {package}')
+        return f'Đã mở {package}'
+
+    def stop_package(self, package):
+        self.require_connection()
+        self.command('shell', 'am', 'force-stop', package, timeout=8)
+        return f'Đã dừng {package}'
+
+    def open_url_in_android(self, url):
+        self.require_connection()
+        self.command('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', url, timeout=10)
+        return f'Đã mở {url}'
 
     def reveal_window(self):
         if IS_WINDOWS:
@@ -4688,8 +5501,9 @@ class Window:
                 with contextlib.suppress(OSError):
                     subprocess.Popen(['open', str(installer)])
             elif IS_LINUX:
-                with contextlib.suppress(OSError):
-                    subprocess.Popen(['xdg-open', str(installer.parent)])
+                with contextlib.suppress(Exception):
+                    import updater
+                    updater.launch_linux_installer(installer)
         elif uninstaller is not None and uninstaller.exists():
             if IS_WINDOWS:
                 try:
@@ -4730,9 +5544,501 @@ def _run_self_test():
     raise SystemExit(0)
 
 
+_WEBCAMS_CACHE = (0.0, [])
+
+
+def list_pc_webcams(sdk):
+    """Query Android Emulator for available host webcams (includes real webcams & OBS Virtual Camera)."""
+    global _WEBCAMS_CACHE
+    now = time.monotonic()
+    if now - _WEBCAMS_CACHE[0] < 5.0:
+        return list(_WEBCAMS_CACHE[1])
+    emulator = Path(sdk) / 'emulator' / f'emulator{EXE_SUFFIX}'
+    if not emulator.is_file():
+        return []
+    kwargs = {'creationflags': NO_WINDOW_FLAGS} if IS_WINDOWS else {}
+    env = dict(os.environ, ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk))
+    try:
+        res = subprocess.run(
+            [str(emulator), '-webcam-list'],
+            cwd=str(emulator.parent), env=env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            encoding='utf-8', errors='replace', timeout=6, **kwargs,
+        )
+        cams = []
+        seen = set()
+        for ln in (res.stdout or '').splitlines():
+            low_ln = ln.lower()
+            if 'unsupported' in low_ln:
+                continue
+            m0 = re.search(r"Camera\s+'([^']+)'\s+can be specified by label as\s+'(webcam\d+)'", ln, re.I)
+            if m0 and m0.group(2).lower() not in seen:
+                wid = m0.group(2).lower()
+                seen.add(wid)
+                cams.append({'id': wid, 'label': f'{m0.group(1)} ({wid})'})
+                continue
+            m = re.search(r"Camera\s+'(webcam\d+)'\s+is connected to device\s+'([^']+)'", ln, re.I)
+            if m and m.group(1).lower() not in seen:
+                wid = m.group(1).lower()
+                seen.add(wid)
+                cams.append({'id': wid, 'label': f'{m.group(2)} ({wid})'})
+                continue
+            m2 = re.search(r"\b(webcam\d+)\s*[:\-]\s*(.+)", ln, re.I)
+            if m2 and m2.group(1).lower() not in seen:
+                wid = m2.group(1).lower()
+                seen.add(wid)
+                cams.append({'id': wid, 'label': f'{m2.group(2).strip()} ({wid})'})
+                continue
+            m3 = re.search(r"'(webcam\d+)'", ln, re.I)
+            if m3 and m3.group(1).lower() not in seen:
+                wid = m3.group(1).lower()
+                seen.add(wid)
+                cams.append({'id': wid, 'label': f'Webcam PC ({wid})'})
+        _WEBCAMS_CACHE = (time.monotonic(), cams)
+        return list(cams)
+    except Exception:
+        return []
+
+
+def arrange_running_windows(machines, mode='grid', anchor_hwnd=None):
+    """Arrange all running Android Emulator windows into a neat Grid or Cascade on the active monitor."""
+    if not IS_WINDOWS:
+        return False, 'Sắp xếp cửa sổ tự động hiện mới hỗ trợ trên Windows.'
+    running = [m for m in machines if m.running and not getattr(m, 'fullscreen', False)]
+    targets = []
+    for m in running:
+        win = m.window_handle()
+        if win:
+            targets.append((m, win))
+    if not targets:
+        return False, 'Không có máy ảo nào đang chạy để sắp xếp.'
+
+    mon = display_monitor(anchor_hwnd) if anchor_hwnd else USER32.MonitorFromWindow(targets[0][1], 2)
+    minfo = MonitorInfo(ctypes.sizeof(MonitorInfo))
+    if not USER32.GetMonitorInfoW(mon, ctypes.byref(minfo)):
+        return False, 'Không lấy được kích thước vùng làm việc màn hình.'
+    work = minfo.work
+    wl, wt, wr, wb = int(work.left), int(work.top), int(work.right), int(work.bottom)
+    aw = max(640, wr - wl)
+    ah = max(480, wb - wt)
+    n = len(targets)
+
+    SWP_NOACTIVATE = 0x0010
+    SWP_SHOWWINDOW = 0x0040
+    SW_RESTORE = 9
+
+    if mode == 'cascade':
+        step_x, step_y = 48, 36
+        for idx, (m, win) in enumerate(targets):
+            if USER32.IsIconic(win):
+                USER32.ShowWindow(win, SW_RESTORE)
+            rc = wintypes.RECT()
+            USER32.GetWindowRect(win, ctypes.byref(rc))
+            cw = max(280, min(aw - 140, int(rc.right - rc.left)))
+            ch = max(360, min(ah - 80, int(rc.bottom - rc.top)))
+            x = wl + 56 + (idx * step_x) % max(100, aw - cw - 110)
+            y = wt + 16 + (idx * step_y) % max(80, ah - ch - 40)
+            hwnd_after = wintypes.HWND(-1 if m.always_on_top else 0)
+            USER32.SetWindowPos(win, hwnd_after, x, y, cw, ch, SWP_NOACTIVATE | SWP_SHOWWINDOW)
+        return True, f'Đã xếp bậc thang {n} máy ảo đang chạy.'
+
+    # Grid mode: pick cleanest rows x cols preserving aspect ratio & strictly reserving VD dock + Qt toolbar
+    def _win_dpi_scale(hwnd):
+        try:
+            dpi = int(USER32.GetDpiForWindow(hwnd))
+            if dpi >= 96:
+                return dpi / 96.0
+        except Exception:
+            pass
+        return 1.0
+
+    dpi_scale = _win_dpi_scale(targets[0][1])
+    dock_left = int(round(68 * dpi_scale))      # Left VD Liquid Glass Side Dock + gap
+    toolbar_right = int(round(64 * dpi_scale))  # Right Android Emulator Qt toolbar + gap
+    gap_x = int(round(14 * dpi_scale))
+    gap_y = int(round(14 * dpi_scale))
+    title_h = int(round(36 * dpi_scale))
+
+    min_slot_w = dock_left + int(round(240 * dpi_scale)) + toolbar_right + gap_x
+    max_cols_fit = max(1, (aw - gap_x) // max(200, min_slot_w))
+    if n <= 4:
+        cols = min(n, max_cols_fit)
+    else:
+        cols = min(max_cols_fit, max(1, math.ceil(math.sqrt(n * (aw / max(1.0, float(ah)))))))
+    rows = max(1, math.ceil(n / cols))
+    cell_w = max(220, (aw - gap_x * (cols + 1)) // cols)
+    cell_h = max(240, (ah - gap_y * (rows + 1)) // rows)
+
+    row_cursor_x = {}
+    for idx, (m, win) in enumerate(targets):
+        if USER32.IsIconic(win):
+            USER32.ShowWindow(win, SW_RESTORE)
+        r = idx // cols
+        c = idx % cols
+        rc = wintypes.RECT()
+        USER32.GetWindowRect(win, ctypes.byref(rc))
+        cur_w = max(200, int(rc.right - rc.left))
+        cur_h = max(200, int(rc.bottom - rc.top))
+        # Prefer model screen aspect ratio (client area) + title bar so Qt never widens beyond target_w
+        try:
+            mdl = MODELS.get(m.model_id)
+            if mdl and mdl.width > 0 and mdl.height > 0:
+                screen_aspect = float(mdl.width) / float(mdl.height)
+                if cur_w > cur_h and screen_aspect < 1.0:
+                    screen_aspect = 1.0 / screen_aspect
+            else:
+                screen_aspect = cur_w / max(1.0, float(cur_h - title_h))
+        except Exception:
+            screen_aspect = cur_w / max(1.0, float(cur_h - title_h))
+
+        avail_w = max(180, cell_w - dock_left - toolbar_right)
+        avail_h = max(220, cell_h)
+        target_h = avail_h
+        target_w = int(round((target_h - title_h) * screen_aspect))
+        if target_w > avail_w:
+            target_w = avail_w
+            target_h = min(avail_h, max(220, int(round(target_w / max(screen_aspect, 0.25))) + title_h))
+        target_w = max(200, target_w)
+        target_h = max(240, target_h)
+
+        cell_x = wl + gap_x + c * (cell_w + gap_x)
+        cell_y = wt + gap_y + r * (cell_h + gap_y)
+        min_x_no_overlap = row_cursor_x.get(r, wl + gap_x) + dock_left
+        win_x = max(cell_x + dock_left, min_x_no_overlap)
+        # Keep inside right monitor boundary
+        max_x = wr - target_w - toolbar_right - gap_x
+        if win_x > max_x and max_x >= wl + dock_left:
+            win_x = max_x
+        win_y = cell_y + max(0, (avail_h - target_h) // 2)
+        hwnd_after = wintypes.HWND(-1 if m.always_on_top else 0)
+        USER32.SetWindowPos(win, hwnd_after, win_x, win_y, target_w, target_h, SWP_NOACTIVATE | SWP_SHOWWINDOW)
+
+        # Read back actual post-resize right edge (Qt may enforce exact client aspect) so next VM never overlaps
+        actual_rc = wintypes.RECT()
+        if USER32.GetWindowRect(win, ctypes.byref(actual_rc)):
+            real_right = max(win_x + target_w, int(actual_rc.right))
+        else:
+            real_right = win_x + target_w
+        row_cursor_x[r] = real_right + toolbar_right + gap_x
+
+    return True, f'Đã sắp xếp {n} máy ảo thành lưới {cols}×{rows} gọn gàng (không chồng thanh VD).'
+
+
+def _win_get_clipboard_text():
+    if not IS_WINDOWS:
+        return ''
+    CF_UNICODETEXT = 13
+    try:
+        if not USER32.OpenClipboard(None):
+            return ''
+        try:
+            handle = USER32.GetClipboardData(CF_UNICODETEXT)
+            if not handle:
+                return ''
+            k32 = ctypes.windll.kernel32
+            k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+            k32.GlobalLock.restype = ctypes.c_void_p
+            k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+            ptr = k32.GlobalLock(handle)
+            if not ptr:
+                return ''
+            try:
+                return ctypes.wstring_at(ptr)
+            finally:
+                k32.GlobalUnlock(handle)
+        finally:
+            USER32.CloseClipboard()
+    except Exception:
+        return ''
+
+
+def _win_set_clipboard_text(text):
+    if not IS_WINDOWS:
+        return False
+    CF_UNICODETEXT = 13
+    GMEM_MOVEABLE = 0x0002
+    try:
+        raw = (str(text) + '\0').encode('utf-16-le')
+        k32 = ctypes.windll.kernel32
+        k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        k32.GlobalAlloc.restype = wintypes.HGLOBAL
+        k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        k32.GlobalLock.restype = ctypes.c_void_p
+        k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        hmem = k32.GlobalAlloc(GMEM_MOVEABLE, len(raw))
+        if not hmem:
+            return False
+        ptr = k32.GlobalLock(hmem)
+        if not ptr:
+            return False
+        ctypes.memmove(ptr, raw, len(raw))
+        k32.GlobalUnlock(hmem)
+        if not USER32.OpenClipboard(None):
+            return False
+        try:
+            USER32.EmptyClipboard()
+            USER32.SetClipboardData(CF_UNICODETEXT, hmem)
+            return True
+        finally:
+            USER32.CloseClipboard()
+    except Exception:
+        return False
+
+
+class ClipboardSyncService:
+    """Zero-overhead 2-way UTF-8 clipboard sync: lock-free Win32 sequence check + pull on VM focus-leave."""
+
+    def __init__(self, get_machines_fn):
+        self._get_machines = get_machines_fn
+        self._stop = threading.Event()
+        self._last_pc = ''
+        self._last_seq = -1
+        self._last_vm = {}  # index -> str
+        self._prev_fg_vm = None  # Machine index that was previously in foreground
+        self._thread = threading.Thread(target=self._loop, name='vd-clipboard-sync', daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+
+    def _loop(self):
+        if not IS_WINDOWS:
+            return
+        get_seq = getattr(USER32, 'GetClipboardSequenceNumber', None)
+        if get_seq is not None:
+            with contextlib.suppress(Exception):
+                self._last_seq = int(get_seq())
+        self._last_pc = _win_get_clipboard_text()
+        while not self._stop.wait(0.8):
+            try:
+                machines = [m for m in self._get_machines() if m.running and m.booted and not getattr(m, 'headless_task', False)]
+                if not machines:
+                    self._prev_fg_vm = None
+                    continue
+                # 1. PC -> Android: lock-free sequence counter check (0ms, zero clipboard locking when idle)
+                seq_changed = True
+                if get_seq is not None:
+                    cur_seq = int(get_seq())
+                    seq_changed = (cur_seq != self._last_seq)
+                    if seq_changed:
+                        self._last_seq = cur_seq
+                if seq_changed:
+                    cur_pc = _win_get_clipboard_text()
+                    if cur_pc and cur_pc != self._last_pc and len(cur_pc) <= 8192:
+                        self._last_pc = cur_pc
+                        for m in machines:
+                            if m.set_android_clipboard(cur_pc):
+                                self._last_vm[m.index] = cur_pc
+                        continue
+                # 2. Android -> PC: pull ONCE only when focus LEAVES a VM window (0 ADB calls while using VM!)
+                fg = int(getattr(USER32.GetForegroundWindow(), 'value', USER32.GetForegroundWindow()) or 0)
+                cur_fg_vm = None
+                by_idx = {}
+                for m in machines:
+                    by_idx[m.index] = m
+                    win = m.window_handle()
+                    if win and int(getattr(win, 'value', win) or 0) == fg:
+                        cur_fg_vm = m.index
+                if self._prev_fg_vm is not None and self._prev_fg_vm != cur_fg_vm:
+                    left_vm = by_idx.get(self._prev_fg_vm)
+                    if left_vm is not None:
+                        vm_txt = left_vm.get_android_clipboard()
+                        prev_vm = self._last_vm.get(left_vm.index, '')
+                        if vm_txt and vm_txt != prev_vm and vm_txt != self._last_pc and len(vm_txt) <= 8192:
+                            self._last_vm[left_vm.index] = vm_txt
+                            if _win_set_clipboard_text(vm_txt):
+                                self._last_pc = vm_txt
+                                if get_seq is not None:
+                                    with contextlib.suppress(Exception):
+                                        self._last_seq = int(get_seq())
+                self._prev_fg_vm = cur_fg_vm
+            except Exception:
+                pass
+
+
+class HeadlessMcpBackend:
+    """Backend adapter for `VietDroid.exe --mcp` stdio mode (attaches to running/offline VMs cleanly)."""
+
+    def __init__(self, sdk=None):
+        self.sdk = Path(sdk) if sdk else configured_sdk()
+        self.machines, _, _ = load_machines(self.sdk)
+
+    def _refresh_serials(self):
+        adb = self.sdk / 'platform-tools' / f'adb{EXE_SUFFIX}'
+        if not adb.is_file():
+            return {}
+        kwargs = {'creationflags': NO_WINDOW_FLAGS} if IS_WINDOWS else {}
+        try:
+            res = subprocess.run([str(adb), 'devices'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', timeout=5, **kwargs)
+        except Exception:
+            return {}
+        avd_to_serial = {}
+        for ln in (res.stdout or '').splitlines():
+            parts = ln.split()
+            if len(parts) >= 2 and parts[1] == 'device' and parts[0].startswith('emulator-'):
+                ser = parts[0]
+                try:
+                    r2 = subprocess.run([str(adb), '-s', ser, 'emu', 'avd', 'name'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', timeout=3, **kwargs)
+                    for nm in (r2.stdout or '').splitlines():
+                        nm = nm.strip()
+                        if nm and nm != 'OK':
+                            avd_to_serial[nm] = ser
+                            break
+                except Exception:
+                    pass
+        for m in self.machines:
+            ser = avd_to_serial.get(m.device)
+            if ser:
+                m.serial = ser
+                m.booted = True
+                m.port = int(ser.split('-')[1]) if '-' in ser and ser.split('-')[1].isdigit() else m.port
+        return avd_to_serial
+
+    def _find(self, ref):
+        self.machines, _, _ = load_machines(self.sdk)
+        avd_map = self._refresh_serials()
+        low = str(ref).strip().lower()
+        for m in self.machines:
+            if str(m.index) == low or m.name.lower() == low or m.device.lower() == low:
+                if not getattr(m, 'mcp_enabled', False):
+                    raise PermissionError(f'MCP chưa được bật cho máy "{m.name}". Hãy mở VietDroid -> Điều khiển nhanh -> MCP để bật quyền cho máy này.')
+                return m, m.device in avd_map
+        raise ValueError(f'Machine not found: {ref}')
+
+    def mcp_list_machines(self):
+        self.machines, _, _ = load_machines(self.sdk)
+        avd_map = self._refresh_serials()
+        out = []
+        for m in self.machines:
+            if not getattr(m, 'mcp_enabled', False):
+                continue
+            disp = m.display_settings(PROFILES.get(m.profile) or PROFILES['Mượt'])
+            out.append({
+                'index': m.index,
+                'name': m.name,
+                'model': m.model.name,
+                'android_api': m.api_level,
+                'screen': f'{disp.width}x{disp.height}',
+                'running': m.device in avd_map,
+                'serial': avd_map.get(m.device, ''),
+                'tags': list(m.tags),
+                'proxy': m.proxy_mode,
+            })
+        return out
+
+    def mcp_start_machine(self, ref):
+        m, is_up = self._find(ref)
+        if is_up:
+            return f'{m.name} is already running ({m.serial}).'
+        m.start(PROFILES[m.profile], m.graphics, m.audio)
+        return f'Started {m.name} ({m.serial}).'
+
+    def mcp_stop_machine(self, ref):
+        m, is_up = self._find(ref)
+        if not is_up:
+            return f'{m.name} is already stopped.'
+        m.command('emu', 'kill', timeout=8)
+        return f'Stopped {m.name}.'
+
+    def mcp_restart_machine(self, ref):
+        m, is_up = self._find(ref)
+        if is_up:
+            m.command('emu', 'kill', timeout=8)
+            time.sleep(1.5)
+        m.start(PROFILES[m.profile], m.graphics, m.audio)
+        return f'Restarted {m.name} ({m.serial}).'
+
+    def _require_up(self, ref):
+        m, is_up = self._find(ref)
+        if not is_up or not m.serial:
+            raise RuntimeError(f'{m.name} is not running.')
+        return m
+
+    def mcp_screenshot_bytes(self, ref):
+        m = self._require_up(ref)
+        kwargs = {'creationflags': NO_WINDOW_FLAGS} if IS_WINDOWS else {}
+        proc = subprocess.run([str(m.adb), '-s', m.serial, 'exec-out', 'screencap', '-p'], env=m.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15, **kwargs)
+        if proc.returncode != 0 or not proc.stdout.startswith(b'\x89PNG'):
+            raise RuntimeError('Screenshot failed.')
+        return proc.stdout
+
+    def mcp_dump_ui_xml(self, ref):
+        m = self._require_up(ref)
+        m.command('shell', 'uiautomator', 'dump', '/sdcard/vd_ui.xml', timeout=12)
+        code, xml_txt = m.command('shell', 'cat', '/sdcard/vd_ui.xml', timeout=10)
+        if code != 0 or '<hierarchy' not in xml_txt:
+            raise RuntimeError('UI tree dump failed.')
+        return xml_txt
+
+    def mcp_tap(self, ref, x, y):
+        m = self._require_up(ref)
+        m.command('shell', 'input', 'tap', str(x), str(y), timeout=5)
+        return f'Tapped ({x}, {y}) on {m.name}.'
+
+    def mcp_swipe(self, ref, x1, y1, x2, y2, dur):
+        m = self._require_up(ref)
+        m.command('shell', 'input', 'swipe', str(x1), str(y1), str(x2), str(y2), str(max(40, dur)), timeout=8)
+        return f'Swiped ({x1},{y1})->({x2},{y2}) on {m.name}.'
+
+    def mcp_input_text(self, ref, text):
+        m = self._require_up(ref)
+        m.input_utf8_text(text)
+        return f'Input text on {m.name}.'
+
+    def mcp_press_key(self, ref, kc):
+        m = self._require_up(ref)
+        m.command('shell', 'input', 'keyevent', str(kc), timeout=5)
+        return f'Pressed keycode {kc} on {m.name}.'
+
+    def mcp_shake_device(self, ref, enabled):
+        m = self._require_up(ref)
+        if enabled:
+            m.command('emu', 'sensor', 'set', 'acceleration', '26.5:18.2:15.4', timeout=5)
+            time.sleep(0.08)
+            m.command('emu', 'sensor', 'set', 'acceleration', '-25.4:-16.8:14.1', timeout=5)
+            time.sleep(0.08)
+            m.command('emu', 'sensor', 'set', 'acceleration', '0:9.77622:0.813417', timeout=5)
+        return f'Shake triggered ({enabled}) on {m.name}.'
+
+    def mcp_rotate_screen(self, ref):
+        m = self._require_up(ref)
+        m.command('emu', 'rotate', timeout=5)
+        return f'Rotated {m.name}.'
+
+    def mcp_list_apps(self, ref):
+        m = self._require_up(ref)
+        code, out = m.command('shell', 'pm', 'list', 'packages', '-3', timeout=10)
+        return sorted(ln.split(':', 1)[1].strip() for ln in out.splitlines() if ln.startswith('package:')) if code == 0 else []
+
+    def mcp_launch_app(self, ref, pkg):
+        m = self._require_up(ref)
+        m.command('shell', 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1', timeout=10)
+        return f'Launched {pkg} on {m.name}.'
+
+    def mcp_stop_app(self, ref, pkg):
+        m = self._require_up(ref)
+        m.command('shell', 'am', 'force-stop', pkg, timeout=8)
+        return f'Stopped {pkg} on {m.name}.'
+
+    def mcp_open_url(self, ref, url):
+        m = self._require_up(ref)
+        m.command('shell', 'am', 'start', '-a', 'android.intent.category.VIEW', '-d', url, timeout=10)
+        return f'Opened {url} on {m.name}.'
+
+    def mcp_install_apk(self, ref, apk_path):
+        m = self._require_up(ref)
+        m.install(apk_path)
+        return f'Installed {Path(apk_path).name} on {m.name}.'
+
+
 if __name__ == '__main__':
     if '--self-test' in sys.argv[1:]:
         _run_self_test()
+    DATA.mkdir(parents=True, exist_ok=True)
+    i18n.detect_initial_language(DATA, sys.argv[1:])
+    if '--mcp' in sys.argv[1:]:
+        mcp_server.run_stdio_server(HeadlessMcpBackend(), server_version=APP_VERSION)
+        raise SystemExit(0)
     if IS_WINDOWS:
         # Set per-monitor DPI awareness before creating windows (with fallback for older Windows).
         if SET_DPI_AWARENESS_CONTEXT is not None:

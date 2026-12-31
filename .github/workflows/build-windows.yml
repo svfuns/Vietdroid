@@ -23,6 +23,9 @@ on:
       - 'VietDroid.pyw'
       - 'liquid_glass_ui.py'
       - 'keymapper.py'
+      - 'i18n.py'
+      - 'multi_sync.py'
+      - 'mcp_server.py'
       - 'VietDroid.png'
       - 'VietDroid.ico'
       - 'VietDroid-ui.png'
@@ -79,7 +82,7 @@ jobs:
       - name: Verify Python modules before packaging
         shell: pwsh
         run: |
-          python -c "import webview, PIL, liquid_glass_ui, keymapper, android_setup, boot_model, updater; print('WINDOWS_BUILD_IMPORTS_OK')"
+          python -c "import webview, PIL, liquid_glass_ui, keymapper, i18n, multi_sync, mcp_server, android_setup, boot_model, updater; print('WINDOWS_BUILD_IMPORTS_OK')"
 
       - name: Build VietDroid Windows Installer (.exe)
         id: build

@@ -38,7 +38,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline
 Compression=lzma2/max
-SolidCompression=yes
+SolidCompression=no
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
@@ -51,6 +51,12 @@ VersionInfoProductVersion={#MyAppVersion}
 
 [Languages]
 Name: "vietnamese"; MessagesFile: "compiler:Default.isl,Vietnamese.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
+Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

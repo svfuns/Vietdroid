@@ -2,7 +2,9 @@ import hashlib
 import json
 import platform
 import re
+import shutil
 import ssl
+import subprocess
 import sys
 import time
 import urllib.error
@@ -32,6 +34,50 @@ def current_platform_key():
     if sys.platform.startswith('linux'):
         return 'linux_x64'
     return 'windows_x64'
+
+
+def is_linux_deb_install():
+    """Return True when running from a Debian/Ubuntu .deb package install."""
+    if not sys.platform.startswith('linux'):
+        return False
+    if Path('/var/lib/dpkg/info/vietdroid.list').is_file():
+        return True
+    try:
+        exe = str(Path(sys.executable).resolve())
+        if (exe.startswith('/opt/vietdroid/') or exe.startswith('/usr/')) and shutil.which('dpkg'):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def launch_linux_installer(installer_path):
+    """Install .deb cleanly via pkexec (with xdg-open fallback), or open folder for .tar.gz."""
+    inst = Path(installer_path)
+    if not inst.is_file():
+        return False
+    if inst.suffix.lower() == '.deb':
+        if shutil.which('pkexec'):
+            try:
+                cmd = (
+                    'if pkexec apt-get install -y "$1" || pkexec dpkg -i "$1"; then '
+                    'nohup vietdroid >/dev/null 2>&1 & '
+                    'fi'
+                )
+                subprocess.Popen(['sh', '-c', cmd, '_', str(inst)], start_new_session=True)
+                return True
+            except OSError:
+                pass
+        try:
+            subprocess.Popen(['xdg-open', str(inst)], start_new_session=True)
+            return True
+        except OSError:
+            pass
+    try:
+        subprocess.Popen(['xdg-open', str(inst.parent)], start_new_session=True)
+        return True
+    except OSError:
+        return False
 
 # Official VietDroid Ed25519 release signing public key (private key stays offline on build PC).
 RELEASE_PUBLIC_KEY_HEX = '78b008e2f876cade86c382ce6126461b033c7135cb8c31a37dca2d745a976602'
@@ -209,9 +255,14 @@ def check_for_update(current_version, url=UPDATE_URL, timeout=10, public_key_hex
     notes_default = str(payload.get('notes', '')).strip()
     if target_platform != 'windows_x64':
         platforms = payload.get('platforms')
-        if not isinstance(platforms, dict) or not isinstance(platforms.get(target_platform), dict):
+        if not isinstance(platforms, dict):
             return None
-        entry = platforms[target_platform]
+        chosen_key = target_platform
+        if target_platform == 'linux_x64' and is_linux_deb_install() and isinstance(platforms.get('linux_x64_deb'), dict):
+            chosen_key = 'linux_x64_deb'
+        if not isinstance(platforms.get(chosen_key), dict):
+            return None
+        entry = platforms[chosen_key]
     else:
         entry = payload
     version = str(entry.get('version', '')).strip()

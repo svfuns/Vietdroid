@@ -15,6 +15,9 @@ on:
       - 'VietDroid.pyw'
       - 'liquid_glass_ui.py'
       - 'keymapper.py'
+      - 'i18n.py'
+      - 'multi_sync.py'
+      - 'mcp_server.py'
       - 'VietDroid.png'
       - 'android_setup.py'
       - 'boot_model.py'
@@ -60,7 +63,7 @@ jobs:
 
       - name: Verify Liquid Glass UI bridge & Android SDK manifest on macOS
         run: |
-          "${VENV_PY}" -c "import webview, liquid_glass_ui, keymapper, android_setup; pkgs = android_setup.resolve_packages(android_setup.REQUIRED_PACKAGES); print('MACOS_BRIDGE_OK', len(pkgs), 'pkgs')"
+          "${VENV_PY}" -c "import webview, liquid_glass_ui, keymapper, i18n, multi_sync, mcp_server, android_setup; pkgs = android_setup.resolve_packages(android_setup.REQUIRED_PACKAGES); print('MACOS_BRIDGE_OK', len(pkgs), 'pkgs')"
 
       - name: Build VietDroid.app and .dmg (${{ matrix.label }})
         env:
@@ -100,7 +103,7 @@ jobs:
 
       - name: Verify Liquid Glass UI bridge & Android SDK manifest on Linux
         run: |
-          "${VENV_PY}" -c "import webview, gi, liquid_glass_ui, keymapper, android_setup; pkgs = android_setup.resolve_packages(android_setup.REQUIRED_PACKAGES); print('LINUX_BRIDGE_OK', len(pkgs), 'pkgs')"
+          "${VENV_PY}" -c "import webview, gi, liquid_glass_ui, keymapper, i18n, multi_sync, mcp_server, android_setup; pkgs = android_setup.resolve_packages(android_setup.REQUIRED_PACKAGES); print('LINUX_BRIDGE_OK', len(pkgs), 'pkgs')"
 
       - name: Build VietDroid Linux (.tar.gz + .deb)
         env:

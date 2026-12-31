@@ -13,6 +13,11 @@ import time
 from pathlib import Path
 
 try:
+    import i18n
+except Exception:
+    i18n = None
+
+try:
     import tkinter as tk
 except Exception:
     tk = None
@@ -32,6 +37,15 @@ if IS_WINDOWS:
     from ctypes import wintypes
 
     USER32 = ctypes.WinDLL('user32')
+    USER32.SetWindowPos.argtypes = (
+        wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT
+    )
+    USER32.SetWindowPos.restype = wintypes.BOOL
+    USER32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+    USER32.GetWindowLongW.restype = ctypes.c_long
+    USER32.SetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int, ctypes.c_long)
+    USER32.SetWindowLongW.restype = ctypes.c_long
+    USER32.GetForegroundWindow.restype = wintypes.HWND
     GWL_EXSTYLE = -20
     GW_HWNDPREV = 3
     SWP_NOSIZE = 0x0001
@@ -74,6 +88,7 @@ VK_MAP = {
     'F3': 0x72,
     'F4': 0x73,
     'F11': 0x7A,
+    'F12': 0x7B,
     'RBUTTON': 0x02,
 }
 for _c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ':
@@ -234,6 +249,9 @@ class KeymapStore:
 
     def list_saved_packages(self):
         return sorted(self._saved_cache)
+
+    def has_any_profiles(self):
+        return bool(self._saved_cache)
 
 
 class ConsoleTouchEngine:
@@ -557,9 +575,10 @@ class MachineKeymapSession:
 
     CHROMA_KEY = '#010203'
 
-    def __init__(self, machine, store):
+    def __init__(self, machine, store, on_action_msg=None):
         self.machine = machine
         self.store = store
+        self.on_action_msg = on_action_msg
         self.touch = ConsoleTouchEngine(machine)
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
@@ -663,10 +682,20 @@ class MachineKeymapSession:
         _OVERLAY_HOST.attach(self)
 
     def _watcher_loop(self):
-        while not self.stop_event.wait(1.4):
+        while not self.stop_event.wait(3.0):
             if not self.machine.running or not self.machine.booted:
                 self.touch.release_all()
                 continue
+            # Zero ADB/dumpsys overhead when no game keymap profiles exist and editor is closed
+            if not self.editing and not self.store.has_any_profiles():
+                continue
+            # Only query foreground app when this emulator window is focused or editor is open
+            if not self.editing and IS_WINDOWS:
+                hwnd = self.machine.window_handle()
+                hwnd_int = _hwnd_int(hwnd)
+                fg = _hwnd_int(USER32.GetForegroundWindow()) if hwnd_int else 0
+                if not hwnd_int or fg != hwnd_int:
+                    continue
             pkg, rot, w, h = self.machine.get_foreground_info()
             self.touch.update_display_info(rot, w, h)
             with self.lock:
@@ -702,6 +731,12 @@ class MachineKeymapSession:
             hwnd_int = _hwnd_int(hwnd)
             fg = _hwnd_int(USER32.GetForegroundWindow()) if hwnd_int else 0
             focused = bool(hwnd_int and fg == hwnd_int)
+            is_fs = bool(getattr(self.machine, 'fullscreen', False))
+
+            # Always advance F12 & ENTER edge states so fast taps / Alt+Enter never stick
+            f12_edge = self._edge_pressed('F12')
+            enter_edge = self._edge_pressed('ENTER')
+            alt_down = _key_down_win(0x12)  # VK_MENU (Alt)
 
             if focused:
                 if self._edge_pressed('F1'):
@@ -715,6 +750,17 @@ class MachineKeymapSession:
                     else:
                         self.open_editor()
 
+            # Allow F12 / Alt+Enter to enter fullscreen when focused, and ALWAYS exit when already in fullscreen
+            fs_trigger = (f12_edge or (alt_down and enter_edge)) and (focused or is_fs)
+            if fs_trigger and hasattr(self.machine, 'toggle_fullscreen'):
+                try:
+                    _fs, msg = self.machine.toggle_fullscreen()
+                    if self.on_action_msg and msg:
+                        with contextlib.suppress(Exception):
+                            self.on_action_msg(self.machine.index, msg)
+                except Exception:
+                    pass
+
             with self.lock:
                 prof = self.profile
                 enabled = self.manual_enabled and not self.editing and prof is not None
@@ -725,7 +771,7 @@ class MachineKeymapSession:
                     self._wasd_active = False
                     self._wasd_vec = (0.0, 0.0)
                     self._key_slots.clear()
-                time.sleep(0.04)
+                time.sleep(0.03 if is_fs else 0.08)
                 continue
 
             # Process 4-way movement joystick (slot 0, supports custom keys e.g. WASD or Arrows)
@@ -1531,6 +1577,13 @@ def _draw_aa_dock_image(w, h, header_h, btn_h, items, hover, shake_dx, shake_on,
                 (x - int(1.4 * u), y - int(7.2 * u)),
                 (x + int(0.8 * u), y - int(4.2 * u)),
             ], fill=col, width=sw, joint='curve')
+        elif act == 'fullscreen':
+            # Crisp 4-corner expand/compress fullscreen icon
+            d_out = int(7.2 * u)
+            arm = int(4.4 * u)
+            for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                cx0, cy0 = x + sx * d_out, y + sy * d_out
+                d.line([(cx0 - sx * arm, cy0), (cx0, cy0), (cx0, cy0 - sy * arm)], fill=col, width=sw, joint='curve')
         elif act == 'rotate':
             # Crisp circular rotate arrow
             rr = int(7.8 * u)
@@ -1563,7 +1616,7 @@ def _draw_aa_dock_image(w, h, header_h, btn_h, items, hover, shake_dx, shake_on,
         cx = W // 2
         cy = (y0 + y1) // 2
 
-        can_click = ready or act in ('open_shots', 'keymap', 'ontop')
+        can_click = ready or act in ('open_shots', 'keymap', 'ontop', 'fullscreen')
         pill_fill = (255, 255, 255, 10)
         pill_border = None
         icon_col = (203, 213, 225, 240) if can_click else (100, 116, 139, 145)
@@ -1618,7 +1671,7 @@ def _draw_aa_dock_image(w, h, header_h, btn_h, items, hover, shake_dx, shake_on,
         _draw_icon(act, cx, cy, icon_col, off_x=(shake_dx if act == 'shake' else 0))
 
         # Subtle luminous glass dividers
-        if idx in (1, 7):
+        if idx in (2, 8):
             div_y = y1 - S // 2
             d.line([(int(9 * S), div_y), (W - int(9 * S), div_y)], fill=(148, 163, 184, 48), width=S)
 
@@ -1628,9 +1681,25 @@ def _draw_aa_dock_image(w, h, header_h, btn_h, items, hover, shake_dx, shake_on,
 class MachineSideDock:
     """Ultra-sharp 4x-supersampled Dark Liquid Glass Quick Controls + Shake dock aligned symmetrically on the left."""
 
+    DOCK_I18N_KEYS = {
+        'shake': 'dock_shake',
+        'ontop': 'dock_ontop',
+        'fullscreen': 'dock_fullscreen',
+        'keymap': 'dock_keymap',
+        'clean_ram': 'dock_ram',
+        'eco': 'dock_eco',
+        'screenshot': 'dock_shot',
+        'open_shots': 'dock_folder',
+        'rotate': 'dock_rotate',
+        'back': 'dock_back',
+        'home': 'dock_home',
+        'recents': 'dock_recents',
+    }
+
     ITEMS = (
         ('shake', 'Bật lắc điện thoại liên tục (Shopee / MoMo)'),
         ('ontop', 'Ghim máy ảo luôn trên cùng (On-Top)'),
+        ('fullscreen', 'Toàn màn hình (Alt+Enter / F12)'),
         ('keymap', 'Cài phím chơi game (F11)'),
         ('clean_ram', 'Dọn RAM nhanh'),
         ('eco', 'Treo game (Eco)'),
@@ -1651,7 +1720,7 @@ class MachineSideDock:
         self._attached = False
 
     def start(self):
-        if not IS_WINDOWS or tk is None or self.machine.is_tv:
+        if not IS_WINDOWS or tk is None:
             return
         if self._attached or self.stop_event.is_set():
             return
@@ -1697,10 +1766,56 @@ class MachineSideDock:
         )
         tip_lbl.pack(padx=1, pady=1)
 
+        # Pure-black Cinema Fullscreen backdrop (placed directly behind Emulator window)
+        fs_bg = tk.Toplevel(root)
+        fs_bg.withdraw()
+        fs_bg.overrideredirect(True)
+        fs_bg.configure(bg='#04070D')
+
+        # Unobtrusive top-right floating exit pill while in Fullscreen
+        fs_pill = tk.Toplevel(root)
+        fs_pill.withdraw()
+        fs_pill.overrideredirect(True)
+        fs_pill.configure(bg='#2E5A88')
+        with contextlib.suppress(Exception):
+            fs_pill.attributes('-alpha', 0.90)
+        fs_pill_inner = tk.Frame(fs_pill, bg='#0B1628', padx=6, pady=4)
+        fs_pill_inner.pack(padx=1, pady=1)
+        fs_rot_btn = None
+        if not self.machine.is_tv:
+            fs_rot_btn = tk.Label(
+                fs_pill_inner,
+                text='↺',
+                bg='#13233C',
+                fg='#BAE6FD',
+                font=('Segoe UI Semibold', 10),
+                padx=8,
+                pady=2,
+                cursor='hand2',
+            )
+            fs_rot_btn.pack(side='left', padx=(0, 6))
+        fs_exit_btn = tk.Label(
+            fs_pill_inner,
+            text='✕ Thoát Full (F12)',
+            bg='#1D3557',
+            fg='#F8FAFC',
+            font=('Segoe UI Semibold', 9),
+            padx=10,
+            pady=3,
+            cursor='hand2',
+        )
+        fs_exit_btn.pack(side='left')
+
         state = {
             'closed': False,
             'dock_hwnd': 0,
             'tip_hwnd': 0,
+            'fs_bg_hwnd': 0,
+            'fs_pill_hwnd': 0,
+            'fs_bg_geom': None,
+            'fs_pill_geom': None,
+            'fs_pill_top': None,
+            'fs_pill_text': '',
             'is_topmost': None,
             'last_geom': None,
             'dock_w': 48,
@@ -1744,6 +1859,16 @@ class MachineSideDock:
             if tip.state() != 'withdrawn':
                 tip.withdraw()
 
+        def _t_tip(key, fallback):
+            if i18n is not None:
+                try:
+                    val = i18n.t(key)
+                    if val and val != key:
+                        return val
+                except Exception:
+                    pass
+            return fallback
+
         def show_tip(act, label):
             if state['closed'] or win.state() == 'withdrawn':
                 hide_tip()
@@ -1753,11 +1878,19 @@ class MachineSideDock:
                 hide_tip()
                 return
             if act == 'shake' and getattr(self.machine, 'shaking', False):
-                label = 'Đang lắc liên tục — Bấm lần nữa để tắt'
+                label = _t_tip('tip_q_shaking_on', 'Đang lắc liên tục — Bấm lần nữa để tắt')
             elif act == 'ontop' and getattr(self.machine, 'always_on_top', False):
-                label = 'Đang ghim trên cùng — Bấm lần nữa để bỏ ghim'
+                label = _t_tip('tip_q_pinned_on', 'Đang ghim trên cùng — Bấm lần nữa để bỏ ghim')
+            elif act == 'fullscreen' and getattr(self.machine, 'fullscreen', False):
+                label = _t_tip('tip_q_full_on', 'Đang Toàn màn hình — Bấm hoặc nhấn Alt+Enter / F12 để thoát')
+            elif act == 'eco' and getattr(self.machine, 'eco_mode', False):
+                label = _t_tip('tip_dock_eco_on', 'Đang bật chế độ Treo game Eco — Bấm lần nữa để tắt')
             elif act == 'keymap' and self.keymap_session and (self.keymap_session.editing or (self.keymap_session.manual_enabled and self.keymap_session.profile is not None)):
-                label = 'Đang bật phím chơi game — Bấm lần nữa để tắt'
+                label = _t_tip('tip_dock_keymap_on', 'Đang bật phím chơi game — Bấm lần nữa để tắt')
+            else:
+                k = self.DOCK_I18N_KEYS.get(act)
+                if k:
+                    label = _t_tip(k, label)
             tip_lbl.configure(text=label)
             tip.update_idletasks()
             tw = tip.winfo_reqwidth()
@@ -1820,7 +1953,7 @@ class MachineSideDock:
                 canvas.delete('all')
                 canvas.create_rectangle(0, 0, w, hh, fill='#0F1F38', outline='')
                 canvas.create_text(w / 2, hh / 2, text='VD', fill='#38BDF8', font=('Segoe UI', 8, 'bold'))
-                labels = {'shake': '📳', 'ontop': '📌', 'keymap': '⌨', 'clean_ram': '✦', 'eco': '🌙', 'screenshot': '📷',
+                labels = {'shake': '📳', 'ontop': '📌', 'fullscreen': '⛶', 'keymap': '⌨', 'clean_ram': '✦', 'eco': '🌙', 'screenshot': '📷',
                           'open_shots': '📁', 'rotate': '↺', 'back': '◁', 'home': '○', 'recents': '▢'}
                 for idx, (act, _lbl) in enumerate(self.ITEMS):
                     y0 = hh + idx * bh
@@ -1854,6 +1987,17 @@ class MachineSideDock:
                         os.startfile(str(folder))
                 threading.Thread(target=_open, daemon=True).start()
                 flash_item(act, (255, 255, 255, 255), (14, 165, 233, 95), (125, 211, 252, 210), 0.45)
+                return
+
+            if act == 'fullscreen':
+                if self.machine.running and not self.machine.busy:
+                    try:
+                        _fs, msg = self.machine.toggle_fullscreen()
+                        self._report(msg)
+                        redraw(force=True)
+                    except Exception as exc:
+                        self._report(f'Lỗi toàn màn hình: {exc}')
+                        flash_item(act, (254, 202, 202, 255), (239, 68, 68, 95), (248, 113, 113, 220), 0.9)
                 return
 
             if act == 'ontop':
@@ -1974,6 +2118,34 @@ class MachineSideDock:
             if hit:
                 trigger_action(hit[0])
 
+        def on_fs_exit(_evt=None):
+            if state['closed']:
+                return
+            try:
+                _fs, msg = self.machine.set_fullscreen(False)
+                self._report(msg)
+            except Exception as exc:
+                self._report(f'Lỗi thoát toàn màn hình: {exc}')
+
+        def on_fs_rotate(_evt=None):
+            if state['closed']:
+                return
+            trigger_action('rotate')
+
+        fs_exit_btn.bind('<Button-1>', on_fs_exit)
+        fs_bg.bind('<Double-Button-1>', on_fs_exit)
+        if fs_rot_btn is not None:
+            fs_rot_btn.bind('<Button-1>', on_fs_rotate)
+
+        def hide_fs_overlays():
+            if fs_bg.state() != 'withdrawn':
+                fs_bg.withdraw()
+            if fs_pill.state() != 'withdrawn':
+                fs_pill.withdraw()
+            state['fs_bg_geom'] = None
+            state['fs_pill_geom'] = None
+            state['fs_pill_top'] = None
+
         canvas.bind('<Motion>', on_motion)
         canvas.bind('<Leave>', on_leave)
         canvas.bind('<Button-1>', on_click)
@@ -1983,6 +2155,10 @@ class MachineSideDock:
                 state['closed'] = True
                 self._attached = False
                 state['photo_ref'] = None
+                with contextlib.suppress(Exception):
+                    fs_pill.destroy()
+                with contextlib.suppress(Exception):
+                    fs_bg.destroy()
                 with contextlib.suppress(Exception):
                     tip.destroy()
                 with contextlib.suppress(Exception):
@@ -1998,9 +2174,80 @@ class MachineSideDock:
                 mrect = _emulator_window_rect(main_int) if main_int else None
                 if not mrect:
                     hide_tip()
+                    hide_fs_overlays()
                     if win.state() != 'withdrawn':
                         win.withdraw()
                     win.after(120, tick)
+                    return
+
+                is_fs = bool(getattr(self.machine, 'fullscreen', False))
+                if is_fs:
+                    hide_tip()
+                    if win.state() != 'withdrawn':
+                        win.withdraw()
+                    with contextlib.suppress(Exception):
+                        self.machine.sync_fullscreen_layout()
+                    mon_rect = getattr(self.machine, '_fullscreen_monitor', None)
+                    if not mon_rect:
+                        wl, wt, wr, wb = _monitor_work_rect(mrect[0], mrect[1])
+                        mon_rect = (wl, wt, max(640, wr - wl), max(480, wb - wt))
+                    mx, my, mw, mh = mon_rect
+                    if not state['fs_bg_hwnd']:
+                        state['fs_bg_hwnd'] = apply_noactivate_style(fs_bg, transparent=False, rounded=False)
+                    if state['fs_bg_geom'] != mon_rect:
+                        fs_bg.geometry(f'{mw}x{mh}+{mx}+{my}')
+                        state['fs_bg_geom'] = mon_rect
+                    if fs_bg.state() == 'withdrawn':
+                        fs_bg.deiconify()
+                        if not state['fs_bg_hwnd']:
+                            state['fs_bg_hwnd'] = apply_noactivate_style(fs_bg, transparent=False, rounded=False)
+                    if state['fs_bg_hwnd'] and main_int:
+                        with contextlib.suppress(Exception):
+                            USER32.SetWindowPos(
+                                wintypes.HWND(state['fs_bg_hwnd']),
+                                wintypes.HWND(main_int),
+                                mx, my, mw, mh,
+                                SWP_NOACTIVATE | 0x0040,  # SWP_SHOWWINDOW
+                            )
+
+                    exit_label = f"✕ {_t_tip('btn_fullscreen_exit', 'Thoát Full')} (F12)"
+                    if state['fs_pill_text'] != exit_label:
+                        fs_exit_btn.configure(text=exit_label)
+                        state['fs_pill_text'] = exit_label
+                        state['fs_pill_geom'] = None
+                    fs_pill.update_idletasks()
+                    pw = max(140, fs_pill.winfo_reqwidth())
+                    ph = max(28, fs_pill.winfo_reqheight())
+                    px = mx + mw - pw - 16
+                    py = my + 14
+                    pgeom = (px, py, pw, ph)
+                    if not state['fs_pill_hwnd']:
+                        state['fs_pill_hwnd'] = apply_noactivate_style(fs_pill, transparent=False, rounded=True)
+                    if state['fs_pill_geom'] != pgeom:
+                        fs_pill.geometry(f'{pw}x{ph}+{px}+{py}')
+                        state['fs_pill_geom'] = pgeom
+                    if fs_pill.state() == 'withdrawn':
+                        fs_pill.deiconify()
+                        if not state['fs_pill_hwnd']:
+                            state['fs_pill_hwnd'] = apply_noactivate_style(fs_pill, transparent=False, rounded=True)
+                    fg = _hwnd_int(USER32.GetForegroundWindow()) if IS_WINDOWS else 0
+                    want_top = bool(getattr(self.machine, 'always_on_top', False)) or (
+                        fg in (main_int, state['fs_bg_hwnd'], state['fs_pill_hwnd']) and fg != 0
+                    )
+                    if state['fs_pill_top'] != want_top:
+                        fs_pill.attributes('-topmost', want_top)
+                        state['fs_pill_top'] = want_top
+                    if not want_top and state['fs_pill_hwnd'] and main_int:
+                        _place_above_in_zorder(state['fs_pill_hwnd'], main_int)
+                    win.after(90, tick)
+                    return
+
+                hide_fs_overlays()
+                if self.machine.is_tv:
+                    hide_tip()
+                    if win.state() != 'withdrawn':
+                        win.withdraw()
+                    win.after(140, tick)
                     return
 
                 now = time.monotonic()
@@ -2088,10 +2335,10 @@ class KeymapManager:
         with self.lock:
             sess = self.sessions.get(machine.index)
             if sess is None or sess.stop_event.is_set():
-                sess = MachineKeymapSession(machine, self.store)
+                sess = MachineKeymapSession(machine, self.store, on_action_msg=self.on_action_msg)
                 self.sessions[machine.index] = sess
             dock = self.docks.get(machine.index)
-            if (dock is None or dock.stop_event.is_set()) and IS_WINDOWS and not machine.is_tv:
+            if (dock is None or dock.stop_event.is_set()) and IS_WINDOWS:
                 dock = MachineSideDock(
                     machine,
                     sess,

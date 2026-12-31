@@ -819,6 +819,182 @@ HTML_TEMPLATE = r'''<!doctype html>
       color: rgba(203, 213, 225, 0.85);
       flex-shrink: 0;
     }
+    .donate-pill-link {
+      color: #fde68a;
+      background: rgba(251, 191, 36, 0.12);
+      border: 1px solid rgba(251, 191, 36, 0.28);
+      border-radius: 999px;
+      padding: 2px 9px;
+      font-size: 11.5px;
+      font-weight: 600;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: all 0.15s ease;
+    }
+    .donate-pill-link:hover {
+      background: rgba(251, 191, 36, 0.24);
+      border-color: rgba(251, 191, 36, 0.55);
+      color: #fff;
+    }
+    .donate-modal-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 4px;
+    }
+    .donate-card-mini {
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .donate-card-mini h4 {
+      margin: 0;
+      font-size: 13px;
+      color: #fff;
+      font-weight: 700;
+    }
+    .donate-preset-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .donate-preset {
+      cursor: pointer;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.05);
+      color: #cbd5e1;
+      border-radius: 999px;
+      padding: 3px 8px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .donate-preset.is-active {
+      background: rgba(14, 165, 233, 0.28);
+      border-color: rgba(125, 211, 252, 0.65);
+      color: #fff;
+    }
+    .donate-qr-wrap {
+      background: #fff;
+      border-radius: 12px;
+      padding: 8px;
+      width: 176px;
+      margin: 2px auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .donate-qr-wrap img {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 6px;
+    }
+    .donate-pp-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+      margin-top: 2px;
+    }
+    .donate-pp-btn {
+      cursor: pointer;
+      border: 1px solid rgba(251, 191, 36, 0.28);
+      background: rgba(251, 191, 36, 0.09);
+      color: #fde68a;
+      border-radius: 10px;
+      padding: 9px 6px;
+      font-size: 13px;
+      font-weight: 700;
+      text-align: center;
+    }
+    .donate-pp-btn:hover {
+      background: rgba(251, 191, 36, 0.20);
+      color: #fff;
+    }
+    .donate-pp-primary {
+      cursor: pointer;
+      border: none;
+      border-radius: 10px;
+      padding: 9px 10px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #0b1220;
+      background: linear-gradient(135deg, #fbbf24, #f59e0b);
+      width: 100%;
+    }
+    .donate-pp-primary:hover {
+      filter: brightness(1.06);
+    }
+
+    /* Inline Uninstall Apps Panel inside Drawer Right Column */
+    .uninstall-inline-box {
+      border-radius: 14px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      background: linear-gradient(155deg, rgba(251, 113, 133, 0.08), rgba(15, 23, 42, 0.56));
+      border: 1px solid rgba(251, 113, 133, 0.32);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      animation: panelSlideDown 0.16s ease-out;
+    }
+    @keyframes panelSlideDown {
+      from { opacity: 0; transform: translateY(-6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .uninstall-inline-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .uninstall-inline-title {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: #fda4af;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .uninstall-inline-list {
+      max-height: 220px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding-right: 4px;
+    }
+    .uninstall-inline-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 8px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 12px;
+    }
+    .uninstall-inline-row:hover {
+      background: rgba(255, 255, 255, 0.065);
+    }
+    .uninstall-inline-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
 
     /* Modal Dialog (Rename / Delete / Update) */
     .modal-backdrop {
@@ -847,7 +1023,59 @@ HTML_TEMPLATE = r'''<!doctype html>
     }
     .modal-title { font-size: 16px; font-weight: 700; color: #ffffff; margin: 0; }
     .modal-desc { font-size: 12.5px; color: var(--text-soft); margin: 0; line-height: 1.5; white-space: pre-line; }
-    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+    .modal-box.is-wide { max-width: 600px; }
+    .modal-body-slot { display: none; flex-direction: column; gap: 10px; max-height: 55vh; overflow-y: auto; }
+    .modal-body-slot.is-visible { display: flex; }
+    .v20-select-lang { padding: 2px 8px; font-size: 11px; border-radius: 999px; width: auto !important; min-width: 72px; cursor: pointer; }
+    .batch-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 7px 12px;
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.20), rgba(30, 58, 138, 0.24));
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+    .batch-bar.is-visible { display: flex; }
+    .batch-actions-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .batch-actions-row .glass-pill { padding: 4px 9px; font-size: 11px; }
+    .row-chk {
+      width: 15px; height: 15px; accent-color: #38bdf8; cursor: pointer; flex-shrink: 0;
+    }
+    .tag-pill {
+      font-size: 10px; padding: 2px 7px; border-radius: 999px;
+      background: rgba(168, 85, 247, 0.16); border: 1px solid rgba(192, 132, 252, 0.40); color: #e9d5ff;
+    }
+    .drop-zone {
+      border: 1.4px dashed rgba(56, 189, 248, 0.42);
+      border-radius: 11px;
+      padding: 8px 10px;
+      text-align: center;
+      font-size: 11px;
+      color: #93c5fd;
+      background: rgba(14, 165, 233, 0.06);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .drop-zone:hover, .drop-zone.is-dragover {
+      border-color: #38bdf8;
+      background: rgba(14, 165, 233, 0.16);
+      color: #ffffff;
+    }
+    .sync-warn-box {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(239, 68, 68, 0.16);
+      border: 1px solid rgba(248, 113, 113, 0.55);
+      color: #fecaca;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .check-list { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; padding: 8px; border-radius: 12px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.09); }
+    .check-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #e2e8f0; cursor: pointer; }
+    .code-box { font-family: Consolas, monospace; font-size: 11px; background: rgba(2, 6, 23, 0.72); border: 1px solid rgba(125,211,252,0.28); border-radius: 10px; padding: 10px; color: #bae6fd; white-space: pre-wrap; word-break: break-all; }
 
     /* Scrollbars */
     ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -863,10 +1091,12 @@ HTML_TEMPLATE = r'''<!doctype html>
     <header class="glass-panel header-bar">
       <div class="brand-group">
         <div class="brand-logo">__BRAND_LOGO_HTML__</div>
-        <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;">
-          <span class="brand-title">VietDroid</span>
-          <span id="headerVersionPill" class="chip" style="color:#a5f3fc;border-color:rgba(103,232,249,0.42);background:rgba(34,211,238,0.14);font-weight:600;">v__APP_VERSION__</span>
-          <span class="badge-free">FREE FOREVER</span>
+        <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="brand-title">VietDroid</span>
+            <span id="headerVersionPill" class="chip" style="color:#a5f3fc;border-color:rgba(103,232,249,0.42);background:rgba(34,211,238,0.14);font-weight:600;">v__APP_VERSION__</span>
+            <span class="badge-free">FREE FOREVER</span>
+          </div>
           <span class="brand-sub">Android 14 &amp; 16 · CH Play · Tablet · TV</span>
         </div>
       </div>
@@ -877,6 +1107,7 @@ HTML_TEMPLATE = r'''<!doctype html>
           <span id="btnSlideLabel">Tạo máy mới</span>
         </button>
         <button id="btnImportBackup" class="glass-pill" style="color:#a7f3d0;border-color:rgba(52,211,153,0.38);" title="Khôi phục máy ảo từ tệp sao lưu .vdbak (giữ nguyên app, tài khoản &amp; IMEI)">📥 Nhập máy</button>
+        <button id="btnArrangeWindows" class="glass-pill" style="color:#bae6fd;" title="Sắp xếp toàn bộ máy đang chạy thành lưới 1 nút bấm (Shift+Click để xếp bậc thang)">⊞ Sắp xếp</button>
         <button id="btnPickSdk" class="glass-pill" title="Chọn thư mục Android SDK">SDK</button>
         <button id="btnOpenLog" class="glass-pill" title="Mở nhật ký của máy đang chọn">Nhật ký</button>
         <button id="btnOpenGuide" class="glass-pill" title="Mở hướng dẫn sử dụng">Hướng dẫn</button>
@@ -917,6 +1148,7 @@ HTML_TEMPLATE = r'''<!doctype html>
                 <button data-filter="tablet" class="glass-pill">Tablet</button>
                 <button data-filter="tv" class="glass-pill">TV</button>
               </div>
+              <div class="filter-group" id="tagFilterBar"></div>
             </div>
             <div class="search-wrap">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -924,14 +1156,32 @@ HTML_TEMPLATE = r'''<!doctype html>
             </div>
           </div>
 
+          <!-- FLOATING BATCH ACTION BAR (SHOWN WHEN >= 1 MACHINE CHECKED) -->
+          <div id="batchBar" class="glass-panel batch-bar">
+            <label id="batchSelectAllWrap" style="display:inline-flex;align-items:center;gap:7px;cursor:pointer;flex-shrink:0;" title="Tích để chọn tất cả máy đang hiển thị / bỏ tích để bỏ chọn hết">
+              <input id="batchSelectAll" type="checkbox" class="row-chk">
+              <span id="batchCountLabel" style="font-size:12px;font-weight:700;color:#e0f2fe;"></span>
+              <span id="batchSelectAllLabel" style="font-size:11px;color:#7dd3fc;font-weight:600;">(Chọn hết)</span>
+            </label>
+            <div class="batch-actions-row">
+              <button id="btnBatchStart" class="glass-pill" style="color:#6ee7b7;">▶ Khởi động giãn cách</button>
+              <button id="btnBatchStop" class="glass-pill" style="color:#fca5a5;">■ Dừng tất cả</button>
+              <button id="btnBatchApk" class="glass-pill" style="color:#bae6fd;">↓ Cài APK hàng loạt</button>
+              <button id="btnBatchRam" class="glass-pill">🧹 Dọn RAM</button>
+              <button id="btnBatchProxy" class="glass-pill" style="color:#a5f3fc;">🌐 Dán Proxy hàng loạt</button>
+              <button id="btnBatchTag" class="glass-pill" style="color:#e9d5ff;">🏷 Gắn nhãn</button>
+              <button id="btnBatchClear" class="glass-pill">Bỏ chọn</button>
+            </div>
+          </div>
+
           <div class="glass-panel list-shell">
             <div class="list-header">
-              <div>Thiết bị &amp; Tên máy</div>
-              <div>Android / Màn hình</div>
-              <div>Cấu hình</div>
-              <div style="text-align:right;">Dung lượng</div>
-              <div style="text-align:center;">Trạng thái</div>
-              <div style="text-align:right;padding-right:4px;">Chạy / Cấu hình</div>
+              <div id="colDevice">Thiết bị &amp; Tên máy</div>
+              <div id="colAndroid">Android / Màn hình</div>
+              <div id="colConfig">Cấu hình</div>
+              <div id="colStorage" style="text-align:right;">Dung lượng</div>
+              <div id="colStatus" style="text-align:center;">Trạng thái</div>
+              <div id="colActions" style="text-align:right;padding-right:4px;">Chạy / Cấu hình</div>
             </div>
             <div id="machineList" class="machine-scroll"></div>
           </div>
@@ -945,10 +1195,10 @@ HTML_TEMPLATE = r'''<!doctype html>
                 <button id="btnCreateBack" class="glass-pill" style="color:#ffffff;">← Quay lại danh sách máy</button>
                 <div>
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <span style="font-size:15px;font-weight:700;color:#ffffff;">Tạo máy ảo Android mới -</span>
+                    <span id="createTitleText" style="font-size:15px;font-weight:700;color:#ffffff;">Tạo máy ảo Android mới</span>
                     <span id="createHeaderApiBadge" class="api-header-badge">Phiên bản Android 14</span>
                   </div>
-                  <div style="font-size:11.5px;color:#cbd5e1;">Chọn dòng máy bên trái · Thiết lập phiên bản, ổ cứng, hiệu năng &amp; đồ họa bên phải</div>
+                  <div id="createSubText" style="font-size:11.5px;color:#cbd5e1;">Chọn dòng máy bên trái · Thiết lập phiên bản, ổ cứng, hiệu năng &amp; đồ họa bên phải</div>
                 </div>
               </div>
               <span id="createCountBadge" class="glass-pill is-active" style="cursor:default;">122 dòng máy · Fake đầy đủ</span>
@@ -958,7 +1208,7 @@ HTML_TEMPLATE = r'''<!doctype html>
               <!-- Left: Category + Search + Scrollable Models -->
               <div class="create-left">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                  <span class="col-heading">1. Loại thiết bị &amp; dòng máy</span>
+                  <span id="createStep1Lbl" class="col-heading">1. Loại thiết bị &amp; dòng máy</span>
                   <span id="createCatHint" style="font-size:11px;color:#6ee7b7;"></span>
                 </div>
                 <div class="filter-group" id="createCatRow"></div>
@@ -968,16 +1218,16 @@ HTML_TEMPLATE = r'''<!doctype html>
 
               <!-- Right: Initial Setup -->
               <div class="glass-card create-right">
-                <div class="col-heading">2. Thiết lập cấu hình ban đầu</div>
+                <div id="createStep2Lbl" class="col-heading">2. Thiết lập cấu hình ban đầu</div>
 
                 <div class="field-block">
-                  <label class="field-label">Tên máy của bạn</label>
+                  <label id="createNameLbl" class="field-label">Tên máy của bạn</label>
                   <input id="newMachineName" type="text" class="glass-input" placeholder="Ví dụ: Máy chính, Tab giải trí…">
                 </div>
 
                 <div class="two-col-api">
                   <div id="createApiWrap" class="field-block">
-                    <label class="field-label" style="color:#7dd3fc;">Phiên bản Android</label>
+                    <label id="createApiLbl" class="field-label" style="color:#7dd3fc;">Phiên bản Android</label>
                     <div id="createApiSeg" class="api-seg">
                       <button id="btnApi34" data-api="34" type="button" class="glass-pill is-active">
                         <span>● Android 14</span>
@@ -991,7 +1241,7 @@ HTML_TEMPLATE = r'''<!doctype html>
                     </div>
                   </div>
                   <div class="field-block">
-                    <label class="field-label">Ổ cứng (Bộ nhớ trong)</label>
+                    <label id="createStorageLbl" class="field-label">Ổ cứng (Bộ nhớ trong)</label>
                     <select id="newStorageGb" class="glass-input">
                       <option value="8">8 GB</option>
                       <option value="16" selected>16 GB (Khuyên dùng)</option>
@@ -1014,7 +1264,7 @@ HTML_TEMPLATE = r'''<!doctype html>
                     </select>
                   </div>
                   <div class="field-block">
-                    <label class="field-label">Đồ họa</label>
+                    <label id="newGraphicsLbl" class="field-label">Đồ họa</label>
                     <select id="newGraphics" class="glass-input">
                       <option value="GPU của máy" selected>GPU của máy (OpenGL ổn định)</option>
                       <option value="GPU của máy (Vulkan)">GPU của máy (Vulkan — Game 3D)</option>
@@ -1028,7 +1278,7 @@ HTML_TEMPLATE = r'''<!doctype html>
 
                 <div class="two-col">
                   <div class="mini-toggle">
-                    <span>Âm thanh</span>
+                    <span id="createAudioLbl">Âm thanh</span>
                     <button id="newToggleAudio" type="button" class="toggle-track is-on"><span class="toggle-thumb"></span></button>
                   </div>
                   <div id="newRootWrap" class="mini-toggle">
@@ -1036,12 +1286,12 @@ HTML_TEMPLATE = r'''<!doctype html>
                     <button id="newToggleRoot" type="button" class="toggle-track"><span class="toggle-thumb"></span></button>
                   </div>
                   <div id="newTvRemoteNote" class="mini-toggle" style="display:none;color:#7dd3fc;font-size:11px;justify-content:flex-start;gap:6px;">
-                    <span>🎮 Điều khiển TV: Phím mũi tên · Enter · Esc</span>
+                    <span>🎮 TV: ↑ ↓ ← → · Enter · Esc</span>
                   </div>
                 </div>
 
                 <div class="field-block">
-                  <label class="field-label">Proxy riêng (tùy chọn)</label>
+                  <label id="createProxyLbl" class="field-label">Proxy riêng (tùy chọn)</label>
                   <div class="proxy-row">
                     <select id="newProxyMode" class="glass-input">
                       <option value="none">Không dùng</option>
@@ -1054,7 +1304,7 @@ HTML_TEMPLATE = r'''<!doctype html>
 
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 9px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);">
                   <div style="min-width:0;display:flex;align-items:center;gap:6px;font-size:11.5px;">
-                    <span style="color:#cbd5e1;font-weight:600;flex-shrink:0;">Nơi lưu:</span>
+                    <span id="createLocLbl" style="color:#cbd5e1;font-weight:600;flex-shrink:0;">Nơi lưu:</span>
                     <span id="createLocText" style="color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>
                   </div>
                   <button id="btnPickCreateLoc" class="glass-pill" style="padding:3px 9px;font-size:11px;flex-shrink:0;">Đổi</button>
@@ -1062,7 +1312,7 @@ HTML_TEMPLATE = r'''<!doctype html>
 
                 <div style="margin-top:auto;padding-top:8px;border-top:1px solid rgba(255,255,255,0.10);display:flex;flex-direction:column;gap:7px;">
                   <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;">
-                    <span style="color:#94a3b8;">Dòng máy chọn:</span>
+                    <span id="createPickedLbl" style="color:#94a3b8;">Dòng máy chọn:</span>
                     <span id="pickedModelSummary" style="color:#7dd3fc;font-weight:600;max-width:210px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>
                   </div>
                   <div style="display:flex;gap:8px;">
@@ -1081,17 +1331,19 @@ HTML_TEMPLATE = r'''<!doctype html>
     <!-- BOTTOM GLASS STATUS BAR -->
     <footer class="glass-panel footer-bar">
       <div style="display:flex;align-items:center;gap:12px;min-width:0;">
-        <span>Dung lượng máy ảo: <strong id="totalDisk" style="color:#ffffff;">0 GB</strong></span>
+        <span><span id="footerDiskLbl">Dung lượng máy ảo:</span> <strong id="totalDisk" style="color:#ffffff;">0 GB</strong></span>
         <span style="opacity:0.4;">|</span>
         <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">SDK: <span id="sdkPathLabel" style="color:#a5f3fc;"></span></span>
       </div>
-      <div style="display:flex;align-items:center;gap:12px;flex-shrink:0;">
+      <div style="display:flex;align-items:center;gap:10px;flex-shrink:0;">
         <a id="linkWebsite" href="#" style="color:#7dd3fc;text-decoration:none;font-weight:600;display:inline-flex;align-items:center;gap:4px;" title="Mở trang chủ vietdroid.com">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
           <span>vietdroid.com</span>
         </a>
+        <a id="linkDonate" href="#" class="donate-pill-link" title="Ủng hộ VietDroid (100% tự nguyện)">☕ Ủng hộ</a>
         <span style="opacity:0.35;">|</span>
         <span id="footerStatus" style="color:#6ee7b7;">● Sẵn sàng</span>
+        <select id="langSelect" class="glass-input v20-select-lang" title="Ngôn ngữ / Language"></select>
         <span id="versionLabel" style="color:#94a3b8;">v__APP_VERSION__</span>
       </div>
     </footer>
@@ -1099,9 +1351,10 @@ HTML_TEMPLATE = r'''<!doctype html>
 
   <!-- MODAL FOR RENAME / DELETE / UPDATE -->
   <div id="modalBackdrop" class="modal-backdrop">
-    <div class="modal-box">
+    <div class="modal-box" id="modalBox">
       <h3 id="modalTitle" class="modal-title"></h3>
       <p id="modalDesc" class="modal-desc"></p>
+      <div id="modalBodySlot" class="modal-body-slot"></div>
       <input id="modalInput" type="text" class="glass-input" style="display:none;width:100%;">
       <div id="modalActions" class="modal-actions"></div>
     </div>
@@ -1111,20 +1364,20 @@ HTML_TEMPLATE = r'''<!doctype html>
     const PROFILE_HINTS = {
       'Treo nhiều máy': '2 nhân CPU · 3 GB RAM · 20 FPS · Tắt âm — Giảm ~67% tải CPU để treo 2–6 acc AFK cả ngày mà không bị văng game.',
       'Siêu nhẹ': '2 nhân CPU · 2 GB RAM · 30 Hz — Tiết kiệm RAM tối đa, phù hợp máy tính yếu (RAM ≤ 8 GB) mở app cơ bản.',
-      'Mượt': '4 nhân CPU · 3 GB RAM · 45 Hz — Cân bằng mượt mà và ổn định cho đa số ứng dụng hằng ngày.',
+      'Mượt': '4 nhân CPU · 3–4 GB RAM · 60 Hz — Mượt mà 60 FPS và ổn định cho đa số ứng dụng hằng ngày.',
       'Chơi game': '6 nhân CPU · 4 GB RAM · 60 Hz — Ưu tiên CPU cao & card rời, giữ FPS ổn định khi vào combat.',
       'Tối đa': 'Tối đa 8 nhân CPU · tới 12 GB RAM · 120 Hz — Đỉnh hiệu năng QEMU/WHPX cho PC mạnh chơi 1 máy.'
     };
     const TV_PROFILE_HINTS = {
       'Siêu nhẹ': 'TV HD 720p (1280×720) · 2 nhân · 2 GB RAM — Nhẹ máy, đủ xem YouTube, VTVgo, IPTV mượt.',
-      'Mượt': 'TV Chuẩn HD 720p (1280×720 · 45 Hz) · 4 nhân · 3 GB RAM — Cân bằng mượt mà cho Android TV / Google TV.',
+      'Mượt': 'TV Chuẩn HD 720p (1280×720 · 60 Hz) · 4 nhân · 3–4 GB RAM — Cân bằng mượt mà cho Android TV / Google TV.',
       'Chơi game': 'TV Full HD 1080p (1920×1080 · 60 Hz) · 6 nhân · 4 GB RAM — Sắc nét 1080p cho phim chất lượng cao.',
       'Tối đa': 'TV 4K / Độ phân giải gốc của dòng TV · tới 8 nhân / 12 GB RAM — Sắc nét cao nhất (cần máy tính khỏe).'
     };
     const TABLET_PROFILE_HINTS = {
       'Treo nhiều máy': 'Tablet Treo máy · 1024p · 20 FPS · 2 nhân · 3 GB RAM — Nhẹ CPU gấp 3 lần để treo nhiều Tablet AFK.',
       'Siêu nhẹ': 'Tablet ngang 1024p · 2 nhân · 2 GB RAM — Nhẹ máy, đọc báo/xem phim tiết kiệm RAM.',
-      'Mượt': 'Tablet ngang 1280p · 4 nhân · 3 GB RAM · 45 Hz — Mượt mà, kích hoạt đủ giao diện chia 2 cột Tablet.',
+      'Mượt': 'Tablet ngang 1280p · 4 nhân · 3–4 GB RAM · 60 Hz — Mượt mà, kích hoạt đủ giao diện chia 2 cột Tablet.',
       'Chơi game': 'Tablet Full HD 1920p · 6 nhân · 4 GB RAM · 60 Hz — Sắc nét, ưu tiên FPS cao cho game màn hình lớn.',
       'Tối đa': 'Độ phân giải gốc của Tablet · tới 8 nhân / 12 GB RAM · 120 Hz — Trải nghiệm đẹp và nhanh nhất.'
     };
@@ -1132,7 +1385,7 @@ HTML_TEMPLATE = r'''<!doctype html>
       phone: [
         ['Treo nhiều máy', 'Treo nhiều máy · 20 FPS · 3 GB RAM (AFK)'],
         ['Siêu nhẹ', 'Siêu nhẹ · 2 nhân · 2 GB RAM'],
-        ['Mượt', 'Mượt · 4 nhân · 3 GB RAM · 45 Hz'],
+        ['Mượt', 'Mượt · 4 nhân · 3–4 GB RAM · 60 Hz'],
         ['Chơi game', 'Chơi game · 6 nhân · 4 GB RAM · 60 Hz'],
         ['Tối đa', 'Tối đa · tới 8 nhân / 12 GB RAM / 120 Hz']
       ],
@@ -1150,13 +1403,67 @@ HTML_TEMPLATE = r'''<!doctype html>
         ['Tối đa', 'TV 4K / Tối đa · Độ phân giải gốc TV']
       ]
     };
+    const PROFILE_KEY_MAP = {
+      'Treo nhiều máy': 'afk',
+      'Siêu nhẹ': 'lite',
+      'Mượt': 'smooth',
+      'Chơi game': 'gaming',
+      'Tối đa': 'max'
+    };
+    const GRAPHICS_KEY_MAP = {
+      'GPU của máy': 'opengl',
+      'GPU của máy (Vulkan)': 'vulkan',
+      'Tự động': 'auto',
+      'Phần mềm ổn định (SwANGLE - CPU)': 'swangle',
+      'Kết xuất bằng CPU': 'cpu'
+    };
+    function profileDisplayName(prof) {
+      const k = PROFILE_KEY_MAP[prof];
+      return (k && I18N && I18N.strings && I18N.strings['prof_' + k]) ? t('prof_' + k) : prof;
+    }
+    function graphicsOptionLabel(val) {
+      const k = GRAPHICS_KEY_MAP[val];
+      return (k && I18N && I18N.strings && I18N.strings['gfx_' + k]) ? t('gfx_' + k) : val;
+    }
+    function graphicsHintText(val) {
+      const k = GRAPHICS_KEY_MAP[val];
+      if (I18N && I18N.lang !== 'vi' && k && I18N.strings && I18N.strings['gfx_' + k + '_hint']) {
+        return t('gfx_' + k + '_hint');
+      }
+      return GRAPHICS_HINTS[val] || '';
+    }
+    function translateStatus(title, detail) {
+      if (!I18N || I18N.lang === 'vi') return [title || '', detail || ''];
+      let outTitle = title || '';
+      let outDetail = detail || '';
+      if (outTitle === 'Đã dừng') outTitle = t('status_stopped_title');
+      else if (outTitle === 'Android sẵn sàng') outTitle = t('status_ready_title');
+      if (outDetail === 'Bấm Khởi động, sau đó mở CH Play.') outDetail = t('status_stopped_detail');
+      else if (outDetail === 'Bấm ▶ để khởi động lại.') outDetail = t('status_stopped_restart');
+      else if (outDetail === 'Mở CH Play hoặc cài APK trực tiếp.') outDetail = t('status_ready_detail');
+      return [outTitle, outDetail];
+    }
     function profileOptionsHtml(cat, selectedVal) {
       const kind = catGroup(cat);
       const opts = PROFILE_OPTIONS_BY_KIND[kind] || PROFILE_OPTIONS_BY_KIND.phone;
       const safeVal = opts.some(([val]) => val === selectedVal) ? selectedVal : 'Mượt';
-      return opts.map(([val, lbl]) => `<option value="${val}" ${safeVal === val ? 'selected' : ''}>${lbl}</option>`).join('');
+      const recProf = (STATE && STATE.recommended_profile) || 'Mượt';
+      return opts.map(([val, lbl]) => {
+        const k = PROFILE_KEY_MAP[val];
+        let disp = (I18N && I18N.lang !== 'vi' && k && I18N.strings && I18N.strings['prof_' + k + '_opt'])
+          ? t('prof_' + k + '_opt')
+          : lbl;
+        if (val === recProf && kind !== 'tv') {
+          disp = '★ ' + disp;
+        }
+        return `<option value="${val}" ${safeVal === val ? 'selected' : ''}>${esc(disp)}</option>`;
+      }).join('');
     }
     function profileHintText(cat, prof) {
+      const k = PROFILE_KEY_MAP[prof];
+      if (I18N && I18N.lang !== 'vi' && k && I18N.strings && I18N.strings['prof_' + k + '_hint']) {
+        return t('prof_' + k + '_hint');
+      }
       const kind = catGroup(cat);
       if (kind === 'tv') return TV_PROFILE_HINTS[prof] || PROFILE_HINTS[prof] || '';
       if (kind === 'tablet') return TABLET_PROFILE_HINTS[prof] || PROFILE_HINTS[prof] || '';
@@ -1178,8 +1485,12 @@ HTML_TEMPLATE = r'''<!doctype html>
 
     let STATE = null;
     let CATALOG = null;
+    let I18N = { lang: 'vi', languages: [], strings: {} };
+    let WEBCAMS = [];
     let expandedIndex = null;
     let activeFilter = 'all';
+    let activeTag = '';
+    let selectedIds = new Set();
     let searchText = '';
     let isCreateSlide = false;
     let createCat = 'phone';
@@ -1192,7 +1503,254 @@ HTML_TEMPLATE = r'''<!doctype html>
     let newRootOn = false;
     let proxyStatusMap = {};
     let compactStatusMap = {};
+    let uninstallPanelMap = {};
     let lastMachineDigest = '';
+
+    function getUninstallPanel(idx) {
+      if (!uninstallPanelMap[idx]) {
+        uninstallPanelMap[idx] = {
+          open: false,
+          loading: false,
+          cached: false,
+          apps: [],
+          error: '',
+          search: '',
+          picked: [],
+          compactAfter: true,
+          feedback: '',
+          feedbackError: false,
+        };
+      }
+      return uninstallPanelMap[idx];
+    }
+
+    async function loadUninstallApps(idx) {
+      const p = getUninstallPanel(idx);
+      p.loading = true;
+      p.error = '';
+      p.feedback = '';
+      p.feedbackError = false;
+      renderList(true);
+      try {
+        const res = await window.pywebview.api.list_machine_apps(idx);
+        if (res && res.ok) {
+          p.apps = res.apps || [];
+          p.cached = !!res.cached;
+          const validSet = new Set(p.apps.map(a => a.package));
+          p.picked = p.picked.filter(pkg => validSet.has(pkg));
+        } else {
+          p.error = (res && res.message) || 'Không đọc được danh sách app.';
+        }
+      } catch (err) {
+        p.error = String(err);
+      } finally {
+        p.loading = false;
+        renderList(true);
+      }
+    }
+
+    async function runInlineUninstall(idx, pkgs) {
+      if (!pkgs || !pkgs.length) return;
+      const p = getUninstallPanel(idx);
+      const doCompact = true;
+      p.feedbackError = false;
+      p.feedback = '';
+      compactStatusMap[idx] = 'Đang xóa ứng dụng…';
+      renderList(true);
+      const res = await window.pywebview.api.uninstall_machine_apps(idx, pkgs, doCompact);
+      if (res && res.ok) {
+        compactStatusMap[idx] = res.message || '';
+        if (res.pending) {
+          renderList(true);
+          refreshState(true);
+          const pollDone = setInterval(async () => {
+            const cur = (STATE && STATE.machines || []).find(item => item.index === idx);
+            if (!cur || !cur.busy) {
+              clearInterval(pollDone);
+              p.feedback = '';
+              p.picked = [];
+              if (p.open) await loadUninstallApps(idx);
+              renderList(true);
+            }
+          }, 1500);
+        } else {
+          const removedSet = new Set(pkgs);
+          p.apps = (p.apps || []).filter(a => !removedSet.has(a.package));
+          p.picked = (p.picked || []).filter(pkg => !removedSet.has(pkg));
+          p.feedback = '';
+          p.feedbackError = false;
+          renderList(true);
+          refreshState(true);
+        }
+      } else {
+        p.feedbackError = true;
+        p.feedback = (res && res.message) || 'Không xóa được ứng dụng.';
+        renderList(true);
+      }
+    }
+
+    function renderUninstallInlinePanel(m) {
+      const p = getUninstallPanel(m.index);
+      if (!p.open) return '';
+      const isReady = !!(m.running && m.booted);
+      const hasCachedApps = !isReady && (p.apps || []).length > 0;
+      const headHtml = `
+        <div class="uninstall-inline-head">
+          <div class="uninstall-inline-title">
+            <span>🗑 ${esc(t('uninstall_title'))}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            ${isReady ? `<button type="button" data-uninst-refresh="${m.index}" ${m.busy || p.loading ? 'disabled' : ''} class="glass-pill" style="padding:3px 9px;font-size:11px;">${esc(t('btn_rescan'))}</button>` : ''}
+            <button type="button" data-uninst-close="${m.index}" class="glass-pill" style="padding:3px 9px;font-size:11px;">✕ ${esc(t('close'))}</button>
+          </div>
+        </div>`;
+
+      if (!isReady && !hasCachedApps && !p.loading) {
+        return `
+          <div class="uninstall-inline-box">
+            ${headHtml}
+            <div style="font-size:12px;color:#cbd5e1;padding:4px 2px;">${esc(t('uninstall_need_boot'))}</div>
+            ${p.feedback ? `<div style="font-size:11.5px;color:${p.feedbackError ? '#fca5a5' : '#6ee7b7'};">${esc(p.feedback)}</div>` : ''}
+          </div>`;
+      }
+
+      const q = (p.search || '').trim().toLowerCase();
+      const filteredApps = (p.apps || []).filter(a => !q || a.name.toLowerCase().includes(q) || a.package.toLowerCase().includes(q));
+      const pickedSet = new Set(p.picked || []);
+      let listHtml = '';
+      if (p.loading) {
+        listHtml = `<div style="text-align:center;color:#94a3b8;padding:16px;font-size:12px;">${esc(t('uninstall_loading'))}</div>`;
+      } else if (p.error) {
+        listHtml = `<div style="text-align:center;color:#fca5a5;padding:14px;font-size:12px;">${esc(p.error)}</div>`;
+      } else if (!filteredApps.length) {
+        listHtml = `<div style="text-align:center;color:#94a3b8;padding:14px;font-size:12px;">${esc(t('uninstall_empty'))}</div>`;
+      } else {
+        listHtml = filteredApps.map(a => {
+          const sz = a.size_mb >= 1024 ? `${(a.size_mb / 1024).toFixed(2)} GB` : (a.size_mb > 0 ? `${a.size_mb.toFixed(1)} MB` : '—');
+          const chk = pickedSet.has(a.package) ? 'checked' : '';
+          return `
+            <div class="uninstall-inline-row">
+              <label style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;cursor:pointer;">
+                <input type="checkbox" class="row-chk" data-uninst-chk="${m.index}" data-pkg="${esc(a.package)}" ${chk}>
+                <div style="min-width:0;">
+                  <div style="font-weight:600;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(a.name)}</div>
+                  <div style="font-size:10.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(a.package)}</div>
+                </div>
+              </label>
+              <span style="font-size:11.5px;font-weight:600;color:#fde68a;white-space:nowrap;">${esc(sz)}</span>
+              <button type="button" data-uninst-one="${m.index}" data-pkg="${esc(a.package)}" ${m.busy ? 'disabled' : ''} class="glass-pill" style="padding:3px 9px;font-size:11px;color:#fca5a5;border-color:rgba(248,113,113,0.45);">${esc(t('uninstall_btn_one'))}</button>
+            </div>`;
+        }).join('');
+      }
+
+      const selCount = (p.picked || []).length;
+      return `
+        <div class="uninstall-inline-box">
+          ${headHtml}
+          <input type="text" class="glass-input" data-uninst-search="${m.index}" value="${esc(p.search || '')}" placeholder="${esc(t('uninstall_search'))}" style="padding:6px 10px;font-size:12px;">
+          <div class="uninstall-inline-list">${listHtml}</div>
+          <div class="uninstall-inline-foot" style="justify-content:flex-end;">
+            <button type="button" data-uninst-selected="${m.index}" ${(!selCount || m.busy) ? 'disabled' : ''} class="glass-btn-stop pill-btn" style="padding:5px 13px;font-size:11.5px;">${esc(t('uninstall_btn_selected'))}${selCount ? ` (${selCount})` : ''}</button>
+          </div>
+          ${p.feedback ? `<div style="font-size:11.5px;color:${p.feedbackError ? '#fca5a5' : '#6ee7b7'};">${esc(p.feedback)}</div>` : ''}
+        </div>`;
+    }
+
+    function t(key, vars) {
+      let s = (I18N && I18N.strings && I18N.strings[key]) || key;
+      if (vars) {
+        Object.keys(vars).forEach(k => { s = s.replaceAll(`{${k}}`, String(vars[k])); });
+      }
+      return s;
+    }
+
+    function applyStaticI18n() {
+      const setTxt = (id, key) => { const el = document.getElementById(id); if (el && I18N.strings[key]) el.textContent = t(key); };
+      const setPh = (id, key) => { const el = document.getElementById(id); if (el && I18N.strings[key]) el.placeholder = t(key); };
+      const setTip = (id, key) => { const el = document.getElementById(id); if (el && I18N.strings[key]) el.title = t(key); };
+      const brandSub = document.querySelector('.brand-sub');
+      if (brandSub && I18N.strings.app_subtitle) brandSub.textContent = t('app_subtitle');
+      setTxt('btnImportBackup', 'btn_import');
+      setTxt('btnArrangeWindows', 'btn_arrange');
+      setTxt('btnOpenMacro', 'btn_macro');
+      setTxt('btnOpenMcp', 'btn_mcp');
+      setTxt('btnPickSdk', 'btn_sdk');
+      setTxt('linkDonate', 'btn_donate');
+      setTxt('btnOpenLog', 'btn_logs');
+      setTxt('btnOpenGuide', 'btn_guide');
+      setTxt('btnCheckUpdate', 'btn_update');
+      setTip('btnImportBackup', 'tip_import');
+      setTip('btnArrangeWindows', 'tip_arrange');
+      setTip('btnPickSdk', 'tip_sdk');
+      setTip('btnOpenLog', 'tip_logs');
+      setTip('btnOpenGuide', 'tip_guide');
+      setTip('btnCheckUpdate', 'tip_update');
+      setTip('batchSelectAllWrap', 'tip_select_all');
+      setTip('linkWebsite', 'tip_website');
+      setTip('linkDonate', 'tip_donate');
+      setTip('langSelect', 'tip_lang');
+      setTxt('colDevice', 'col_device');
+      setTxt('colAndroid', 'col_android');
+      setTxt('colConfig', 'col_config');
+      setTxt('colStorage', 'col_storage');
+      setTxt('colStatus', 'col_status');
+      setTxt('colActions', 'col_actions');
+      setTxt('footerDiskLbl', 'footer_disk_label');
+      // Slide 2 Create Studio labels
+      setTxt('btnCreateBack', 'create_back');
+      setTxt('createTitleText', 'create_title');
+      setTxt('createSubText', 'create_sub');
+      setTxt('createStep1Lbl', 'create_step1');
+      setPh('modelSearch', 'create_model_search');
+      setTxt('createStep2Lbl', 'create_step2');
+      setTxt('createNameLbl', 'create_name_lbl');
+      setPh('newMachineName', 'create_name_ph');
+      setTxt('createApiLbl', 'create_android_ver');
+      setTxt('createStorageLbl', 'create_storage_short');
+      setTxt('newGraphicsLbl', 'lbl_graphics');
+      setTxt('createAudioLbl', 'create_audio_short');
+      setTxt('createProxyLbl', 'create_proxy_opt');
+      setPh('newProxyAddr', 'proxy_placeholder');
+      setTxt('createLocLbl', 'create_loc_lbl');
+      setTxt('btnPickCreateLoc', 'create_loc_change');
+      setTxt('createPickedLbl', 'create_picked_lbl');
+      setTxt('btnCancelCreate', 'cancel');
+      setTxt('btnConfirmCreate', 'create_submit');
+      const newProxyMode = document.getElementById('newProxyMode');
+      if (newProxyMode && newProxyMode.options.length > 0 && I18N.strings.proxy_none) {
+        newProxyMode.options[0].textContent = t('proxy_none');
+      }
+      const newGfx = document.getElementById('newGraphics');
+      if (newGfx) {
+        Array.from(newGfx.options).forEach(opt => { opt.textContent = graphicsOptionLabel(opt.value); });
+      }
+      const lbl = document.getElementById('btnSlideLabel');
+      if (lbl) {
+        lbl.textContent = isCreateSlide
+          ? t('btn_back_list')
+          : (I18N.strings.btn_create ? t('btn_create').replace(/^\+\s*/, '') : 'Tạo máy mới');
+      }
+      setPh('machineSearch', 'search_placeholder');
+      document.querySelectorAll('#filterBar button').forEach(b => {
+        const map = { all: 'filter_all', phone: 'filter_phone', tablet: 'filter_tablet', tv: 'filter_tv' };
+        const k = map[b.dataset.filter];
+        if (k && I18N.strings[k]) b.textContent = t(k);
+      });
+      setTxt('btnBatchStart', 'batch_start');
+      setTxt('btnBatchStop', 'batch_stop');
+      setTxt('btnBatchApk', 'batch_apk');
+      setTxt('btnBatchRam', 'batch_ram');
+      setTxt('btnBatchProxy', 'batch_proxy');
+      setTxt('btnBatchTag', 'batch_tag');
+      setTxt('btnBatchClear', 'batch_clear');
+      const sel = document.getElementById('langSelect');
+      if (sel && I18N.languages && I18N.languages.length) {
+        if (sel.options.length !== I18N.languages.length) {
+          sel.innerHTML = I18N.languages.map(l => `<option value="${esc(l.code)}">${esc(l.short)} · ${esc(l.name)}</option>`).join('');
+        }
+        sel.value = I18N.lang || 'vi';
+      }
+    }
 
     function esc(s) {
       return String(s == null ? '' : s)
@@ -1234,43 +1792,60 @@ HTML_TEMPLATE = r'''<!doctype html>
     }
 
     const QUICK_BAR_ITEMS = [
-      { act: 'back', label: '◁', title: 'Quay lại (Back)' },
-      { act: 'home', label: '○', title: 'Màn hình chính (Home)' },
-      { act: 'recents', label: '▢', title: 'Đa nhiệm — ứng dụng gần đây', hideTv: true },
-      { act: 'volume_down', label: '🔉 −', title: 'Giảm âm lượng' },
-      { act: 'volume_up', label: '🔊 +', title: 'Tăng âm lượng' },
-      { act: 'rotate', label: '↺ Xoay', title: 'Xoay màn hình 90° (ứng dụng khóa dọc sẽ giữ nguyên)', hideTv: true },
-      { act: 'shake', label: '📳 Lắc', title: 'Lắc điện thoại (giả lập cảm biến gia tốc)', hideTv: true },
-      { act: 'ontop', label: '📌 Ghim', title: 'Ghim cửa sổ máy ảo luôn nằm trên cùng (On-Top)', onlyWin: true },
-      { act: 'screenshot', label: '📷 Chụp', title: 'Chụp màn hình lưu vào thư mục Pictures/VietDroid' },
-      { act: 'power', label: '⏻', title: 'Nút nguồn — tắt / bật màn hình' }
+      { act: 'back', label: '◁', tipKey: 'tip_q_back' },
+      { act: 'home', label: '○', tipKey: 'tip_q_home' },
+      { act: 'recents', label: '▢', tipKey: 'tip_q_recents', hideTv: true },
+      { act: 'volume_down', label: '🔉 −', tipKey: 'tip_q_vol_down' },
+      { act: 'volume_up', label: '🔊 +', tipKey: 'tip_q_vol_up' },
+      { act: 'rotate', label: '↺ Xoay', tipKey: 'tip_q_rotate', hideTv: true },
+      { act: 'shake', label: '📳 Lắc', tipKey: 'tip_q_shake', hideTv: true },
+      { act: 'ontop', label: '📌 Ghim', tipKey: 'tip_q_ontop', onlyWin: true },
+      { act: 'fullscreen', label: '⛶ Toàn màn', tipKey: 'tip_q_fullscreen', onlyWin: true },
+      { act: 'screenshot', label: '📷 Chụp', tipKey: 'tip_q_shot' },
+      { act: 'power', label: '⏻', tipKey: 'tip_q_power' }
     ];
 
     function renderQuickBar(m) {
       const ready = m.running && m.booted && !m.busy;
-      const canOntop = m.running && !m.busy;
-      const offTip = m.running ? 'Chờ máy ảo khởi động xong' : 'Khởi động máy ảo để dùng điều khiển nhanh';
+      const canWinCtrl = m.running && !m.busy;
+      const offTip = m.running ? t('tip_q_wait_boot') : t('tip_q_start_first');
       const btns = QUICK_BAR_ITEMS
         .filter(item => !(item.hideTv && m.is_tv) && !(item.onlyWin && !(STATE && STATE.ontop_supported)))
         .map(item => {
           const isShaking = item.act === 'shake' && m.running && m.shaking;
           const isPinned = item.act === 'ontop' && m.running && m.always_on_top;
-          const enabled = item.act === 'ontop' ? canOntop : ready;
-          const lbl = isShaking ? '📳 Đang lắc' : (isPinned ? '📌 Đang ghim' : item.label);
+          const isFull = item.act === 'fullscreen' && m.running && m.fullscreen;
+          const enabled = (item.act === 'ontop' || item.act === 'fullscreen') ? canWinCtrl : ready;
+          const lbl = item.act === 'rotate' ? ('↺ ' + t('btn_rotate'))
+            : (item.act === 'shake' ? ('📳 ' + (isShaking ? t('btn_shaking') : t('btn_shake')))
+            : (item.act === 'ontop' ? ('📌 ' + (isPinned ? t('btn_ontop_active') : t('btn_ontop')))
+            : (item.act === 'fullscreen' ? ('⛶ ' + (isFull ? t('btn_fullscreen_exit') : t('btn_fullscreen')))
+            : (item.act === 'screenshot' ? ('📷 ' + t('btn_screenshot')) : item.label))));
           const tip = isShaking
-            ? 'Đang lắc liên tục — Bấm lần nữa để tắt'
-            : (isPinned ? 'Đang ghim trên cùng — Bấm lần nữa để bỏ ghim' : (enabled ? item.title : offTip));
+            ? t('tip_q_shaking_on')
+            : (isPinned ? t('tip_q_pinned_on')
+            : (isFull ? t('tip_q_full_on') : (enabled ? t(item.tipKey) : offTip)));
           const pinStyle = isPinned ? 'style="color:#fde68a;border-color:rgba(251,191,36,0.65);background:linear-gradient(135deg,rgba(245,158,11,0.34),rgba(217,119,6,0.38));"' : '';
-          return `<button data-quick="${item.act}" data-mid="${m.index}" ${enabled ? '' : 'disabled'} ${pinStyle} class="glass-pill quick-btn ${(isShaking || isPinned) ? 'is-active' : ''}" title="${tip}">${lbl}</button>`;
+          return `<button data-quick="${item.act}" data-mid="${m.index}" ${enabled ? '' : 'disabled'} ${pinStyle} class="glass-pill quick-btn ${(isShaking || isPinned || isFull) ? 'is-active' : ''}" title="${esc(tip)}">${lbl}</button>`;
         })
         .join('');
+      const syncState = (STATE && STATE.multi_sync) || {};
+      const syncOnForThis = !!(syncState.active && (syncState.master_id === m.index || (syncState.slave_ids || []).includes(m.index)));
+      const macroState = (STATE && STATE.macro) || {};
+      const macroOn = !!(macroState.recording || macroState.playing);
+      const mcpOn = !!m.mcp_enabled;
       return `
         <div class="drawer-left-card">
-          <div class="col-heading">Điều khiển nhanh</div>
+          <div class="col-heading">${esc(t('quick_controls'))}</div>
           <div class="quick-bar-grid">
             ${btns}
-            <button data-open-shots="1" class="glass-pill quick-btn" title="Mở thư mục chứa ảnh đã chụp">📁 Ảnh chụp</button>
+            <button data-open-shots="1" class="glass-pill quick-btn" title="${esc(t('tip_shots_dir'))}">📁 ${esc(t('btn_shots_dir'))}</button>
+            <button data-act="push_file" data-mid="${m.index}" ${ready ? '' : 'disabled'} class="glass-pill quick-btn" title="${esc(t('drop_hint'))}">📂 ${esc(t('btn_push_file'))}</button>
+            <button data-act="open_sync" data-mid="${m.index}" ${ready ? '' : 'disabled'} class="glass-pill quick-btn ${syncOnForThis ? 'is-active' : ''}" style="color:#fde68a;border-color:rgba(251,191,36,0.38);" title="${esc(t('tip_sync'))}">${esc(syncOnForThis ? t('btn_sync_active') : t('btn_sync'))}</button>
+            <button data-act="open_macro" data-mid="${m.index}" ${ready ? '' : 'disabled'} class="glass-pill quick-btn ${macroOn ? 'is-active' : ''}" style="color:#e9d5ff;border-color:rgba(192,132,252,0.38);" title="${esc(t('tip_macro'))}">${esc(t('btn_macro'))}</button>
+            <button data-act="open_mcp" data-mid="${m.index}" class="glass-pill quick-btn ${mcpOn ? 'is-active' : ''}" style="color:#6ee7b7;border-color:rgba(52,211,153,0.38);" title="${esc(t('tip_mcp'))}">${esc(t('btn_mcp'))}</button>
           </div>
+          <div class="drop-zone" data-dropzone="${m.index}" title="${esc(t('drop_hint'))}">${esc(t('drop_hint'))}</div>
         </div>
       `;
     }
@@ -1280,12 +1855,27 @@ HTML_TEMPLATE = r'''<!doctype html>
       return /⚠|lỗi|cảnh báo|không đủ|không thể|không tìm|không tạo|không kiểm tra|thất bại|thoát do lỗi|chưa khởi động|chưa cài|chưa lưu|chưa xóa|chưa dừng|chưa tạo|chưa mở|chưa có|chậm phản hồi|hỏng|ngắt kết nối|thiếu|hãy chọn|nhập host/.test(s);
     }
 
-    function showModal({ title, desc, inputVal, placeholder, buttons }) {
+    function showModal({ title, desc, bodyHtml, wide, onMount, inputVal, placeholder, buttons }) {
       const bd = document.getElementById('modalBackdrop');
+      const box = document.getElementById('modalBox');
+      if (box) box.classList.toggle('is-wide', !!wide);
       const tEl = document.getElementById('modalTitle');
       tEl.textContent = title || 'VietDroid';
       tEl.style.color = isAlertText(title) ? '#f87171' : '#ffffff';
-      document.getElementById('modalDesc').innerHTML = linkifyVietDroid(desc || '');
+      const dEl = document.getElementById('modalDesc');
+      dEl.innerHTML = linkifyVietDroid(desc || '');
+      dEl.style.display = desc ? 'block' : 'none';
+      const slot = document.getElementById('modalBodySlot');
+      if (slot) {
+        if (bodyHtml) {
+          slot.innerHTML = bodyHtml;
+          slot.classList.add('is-visible');
+          if (onMount) onMount(slot);
+        } else {
+          slot.innerHTML = '';
+          slot.classList.remove('is-visible');
+        }
+      }
       const inp = document.getElementById('modalInput');
       if (inputVal !== undefined) {
         inp.style.display = 'block';
@@ -1304,7 +1894,7 @@ HTML_TEMPLATE = r'''<!doctype html>
         btn.onclick = () => {
           const val = inp.value;
           if (!b.keepOpen) bd.classList.remove('is-open');
-          if (b.onClick) b.onClick(val);
+          if (b.onClick) b.onClick(val, slot);
         };
         act.appendChild(btn);
       });
@@ -1315,7 +1905,9 @@ HTML_TEMPLATE = r'''<!doctype html>
       isCreateSlide = toCreate;
       document.getElementById('slideTrack').classList.toggle('show-create', toCreate);
       document.getElementById('btnSlideIcon').textContent = toCreate ? '←' : '+';
-      document.getElementById('btnSlideLabel').textContent = toCreate ? 'Danh sách máy' : 'Tạo máy mới';
+      document.getElementById('btnSlideLabel').textContent = toCreate
+        ? t('btn_back_list')
+        : (I18N && I18N.strings && I18N.strings.btn_create ? t('btn_create').replace(/^\+\s*/, '') : 'Tạo máy mới');
       if (toCreate && STATE) {
         createApiLevel = 34;
         document.getElementById('newMachineName').value = `Máy ${STATE.next_index}`;
@@ -1378,18 +1970,59 @@ HTML_TEMPLATE = r'''<!doctype html>
       const machines = STATE.machines || [];
       const runningCount = machines.filter(m => m.running).length;
       document.getElementById('deviceCountLabel').innerHTML =
-        `${machines.length} máy ảo <span class="count-running">(${runningCount} đang chạy)</span>`;
+        esc(t('machines_count', { total: machines.length, running: runningCount }));
       document.getElementById('totalDisk').textContent = STATE.total_disk_label || '0 GB';
       document.getElementById('sdkPathLabel').textContent = STATE.sdk_path || '';
       document.getElementById('versionLabel').textContent = `v${STATE.version || ''}`;
-      document.getElementById('footerStatus').textContent = STATE.sdk_installed ? '● Sẵn sàng' : '● Chưa cài Android 14';
+      document.getElementById('footerStatus').textContent = STATE.sdk_installed ? ('● ' + t('status_ready')) : ('● ' + t('sdk_not_installed'));
       document.getElementById('footerStatus').style.color = STATE.sdk_installed ? '#6ee7b7' : '#f87171';
+
+      // Prune stale selectedIds & update Batch Bar + Select All checkbox
+      const validIds = new Set(machines.map(m => m.index));
+      selectedIds.forEach(id => { if (!validIds.has(id)) selectedIds.delete(id); });
+      const qPre = searchText.trim().toLowerCase();
+      const visibleMachines = machines.filter(m => {
+        const okCat = activeFilter === 'all' || catGroup(m.category) === activeFilter;
+        const okTag = !activeTag || (m.tags || []).includes(activeTag);
+        const okQ = !qPre || m.name.toLowerCase().includes(qPre) || m.model_label.toLowerCase().includes(qPre) || (m.tags || []).some(tg => tg.toLowerCase().includes(qPre));
+        return okCat && okTag && okQ;
+      });
+      const batchBar = document.getElementById('batchBar');
+      if (batchBar) {
+        batchBar.classList.toggle('is-visible', selectedIds.size > 0);
+        document.getElementById('batchCountLabel').textContent = t('batch_selected', { n: selectedIds.size });
+        const selAllChk = document.getElementById('batchSelectAll');
+        const selAllLbl = document.getElementById('batchSelectAllLabel');
+        if (selAllChk) {
+          const allVisSelected = visibleMachines.length > 0 && visibleMachines.every(m => selectedIds.has(m.index));
+          selAllChk.checked = allVisSelected;
+          selAllChk.indeterminate = !allVisSelected && selectedIds.size > 0;
+          if (selAllLbl) selAllLbl.textContent = allVisSelected ? t('batch_selected_all') : t('batch_select_all');
+        }
+      }
+
+      // Dynamic Tag Filter pills
+      const allTags = Array.from(new Set(machines.flatMap(m => m.tags || []))).sort();
+      if (activeTag && !allTags.includes(activeTag)) activeTag = '';
+      const tagBar = document.getElementById('tagFilterBar');
+      if (tagBar) {
+        tagBar.innerHTML = allTags.map(tg =>
+          `<button data-tag-filter="${esc(tg)}" class="glass-pill ${activeTag === tg ? 'is-active' : ''}" style="font-size:11px;padding:4px 9px;">#${esc(tg)}</button>`
+        ).join('');
+        tagBar.querySelectorAll('[data-tag-filter]').forEach(b => {
+          b.onclick = () => {
+            const tg = b.dataset.tagFilter;
+            activeTag = (activeTag === tg) ? '' : tg;
+            renderList(true);
+          };
+        });
+      }
 
       // Avoid clobbering focused inputs during background polling
       const activeEl = document.activeElement;
       const typingInsideList = activeEl && activeEl.closest && activeEl.closest('#machineList') && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT');
       const digest = JSON.stringify({
-        machines, expandedIndex, activeFilter, searchText, proxyStatusMap, compactStatusMap
+        machines, expandedIndex, activeFilter, activeTag, selected: Array.from(selectedIds), searchText, proxyStatusMap, compactStatusMap, uninstallPanelMap, lang: I18N.lang, webcams: WEBCAMS
       });
       if (!force && (typingInsideList || digest === lastMachineDigest)) return;
       lastMachineDigest = digest;
@@ -1397,31 +2030,34 @@ HTML_TEMPLATE = r'''<!doctype html>
       const q = searchText.trim().toLowerCase();
       const filtered = machines.filter(m => {
         const okCat = activeFilter === 'all' || catGroup(m.category) === activeFilter;
-        const okQ = !q || m.name.toLowerCase().includes(q) || m.model_label.toLowerCase().includes(q);
-        return okCat && okQ;
+        const okTag = !activeTag || (m.tags || []).includes(activeTag);
+        const okQ = !q || m.name.toLowerCase().includes(q) || m.model_label.toLowerCase().includes(q) || (m.tags || []).some(tg => tg.toLowerCase().includes(q));
+        return okCat && okTag && okQ;
       });
 
       const container = document.getElementById('machineList');
       if (!filtered.length) {
-        container.innerHTML = `<div style="padding:36px;text-align:center;color:#94a3b8;">Không tìm thấy máy ảo nào phù hợp.</div>`;
+        container.innerHTML = `<div style="padding:36px;text-align:center;color:#94a3b8;">${esc(t('empty_list'))}</div>`;
         return;
       }
 
       container.innerHTML = filtered.map(m => {
         const isOpen = m.index === expandedIndex;
         const locked = m.running || m.busy;
-        const pMsg = proxyStatusMap[m.index] || (m.proxy_mode === 'none' ? 'Chưa bật' : m.proxy_mode.toUpperCase());
+        const pMsg = proxyStatusMap[m.index] || (m.proxy_mode === 'none' ? t('proxy_off') : m.proxy_mode.toUpperCase());
         const cMsg = m.action_msg || m.compact_msg || compactStatusMap[m.index] || '';
         const km = m.keymap || {};
+        const [dispStatusTitle, dispStatusDetail] = translateStatus(m.status_title, m.status_detail);
         const statusHtml = m.busy
-          ? `<span class="status-busy">● Đang xử lý</span>`
-          : (m.running ? `<span class="status-on">● Chạy</span>` : `<span class="status-off">Off</span>`);
+          ? `<span class="status-busy">● ${esc(t('status_busy'))}</span>`
+          : (m.running ? `<span class="status-on">● ${esc(t('status_running'))}</span>` : `<span class="status-off">${esc(t('status_stopped'))}</span>`);
 
         return `
           <div class="glass-card ${m.running ? 'is-running' : ''} ${isOpen ? 'is-expanded' : ''}">
             ${m.running ? '<div class="running-bar"></div>' : ''}
             <div class="machine-row" data-toggle-row="${m.index}">
               <div class="cell-device">
+                <input type="checkbox" class="row-chk" data-select-mid="${m.index}" ${selectedIds.has(m.index) ? 'checked' : ''} title="${esc(t('tip_select_row'))}">
                 <div class="dev-icon ${m.running ? 'is-running' : ''}">${iconSvg(m.category)}</div>
                 <div style="min-width:0;">
                   <div class="dev-name">${esc(m.name)}</div>
@@ -1433,26 +2069,28 @@ HTML_TEMPLATE = r'''<!doctype html>
                 <div class="sub">${esc(m.resolution)}</div>
               </div>
               <div class="cell-badges">
-                <span class="chip">${esc(m.profile)}</span>
+                <span class="chip">${esc(profileDisplayName(m.profile))}</span>
                 ${m.running && m.ram_label ? `<span class="chip chip-ram">${esc(m.ram_label)}</span>` : ''}
                 ${m.eco_mode ? '<span class="chip chip-eco">🌙 Eco</span>' : ''}
                 ${m.running && m.always_on_top ? '<span class="chip chip-ontop">📌 On-Top</span>' : ''}
-                ${km.active ? '<span class="chip chip-km">⌨ Phím</span>' : ''}
+                ${m.running && m.fullscreen ? '<span class="chip chip-ram">⛶ Full</span>' : ''}
+                ${km.active ? `<span class="chip chip-km">⌨ ${esc(t('btn_keymap'))}</span>` : ''}
                 ${m.root_mode ? '<span class="chip chip-root">Root</span>' : ''}
                 ${m.proxy_mode !== 'none' ? `<span class="chip chip-proxy">${esc(m.proxy_mode.toUpperCase())}</span>` : ''}
+                ${(m.tags || []).map(tg => `<span class="tag-pill">#${esc(tg)}</span>`).join('')}
               </div>
               <div class="cell-disk">
                 <div class="used">${esc(m.disk_used_label)}</div>
-                <div class="cap">/ ${m.storage_gb} GB</div>
+                <div class="cap">/ ${m.actual_storage_gb || m.storage_gb} GB</div>
               </div>
               <div class="cell-status">${statusHtml}</div>
               <div class="cell-actions">
-                <button data-play="${m.index}" ${m.busy ? 'disabled' : ''} title="${m.running ? 'Dừng máy này' : 'Khởi động máy này'}" class="${m.running ? 'glass-btn-stop icon-btn' : 'glass-btn-start'}">
+                <button data-play="${m.index}" ${m.busy ? 'disabled' : ''} title="${esc(m.running ? t('tip_stop_vm') : t('tip_start_vm'))}" class="${m.running ? 'glass-btn-stop icon-btn' : 'glass-btn-start'}">
                   ${m.running
                     ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>'
                     : '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7Z"/></svg>'}
                 </button>
-                <button data-expand="${m.index}" title="${isOpen ? 'Thu gọn cấu hình' : 'Mở cấu hình & thao tác'}" class="glass-pill btn-dots ${isOpen ? 'is-active' : ''}">
+                <button data-expand="${m.index}" title="${esc(isOpen ? t('tip_collapse') : t('tip_expand'))}" class="glass-pill btn-dots ${isOpen ? 'is-active' : ''}">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/></svg>
                 </button>
               </div>
@@ -1465,21 +2103,21 @@ HTML_TEMPLATE = r'''<!doctype html>
                   <div class="drawer-left-col">
                     ${renderQuickBar(m)}
                     <div class="drawer-left-card">
-                      <div class="col-heading">Thao tác máy ảo</div>
+                      <div class="col-heading">${esc(t('machine_actions'))}</div>
                       <div class="drawer-actions-left">
-                        ${!(m.root_mode && !m.is_tv) ? `<button data-act="playstore" data-mid="${m.index}" ${(!m.running || !m.booted || m.busy) ? 'disabled' : ''} class="glass-pill" title="${(!m.running || !m.booted) ? 'Chờ máy ảo khởi động xong để mở CH Play' : 'Mở Google Play Store trên máy ảo'}">▶ Mở CH Play</button>` : ''}
-                        <button data-act="apk" data-mid="${m.index}" ${(!m.running || !m.booted || m.busy) ? 'disabled' : ''} class="glass-pill" title="${(!m.running || !m.booted) ? 'Chờ máy ảo khởi động xong để cài APK' : 'Cài đặt tệp .apk / .xapk / .apkm / .apks'}">↓ Cài APK</button>
-                        ${(STATE.keymap_supported && !m.is_tv) ? `<button data-act="keymap" data-mid="${m.index}" ${(!m.running || m.busy) ? 'disabled' : ''} class="glass-pill ${(km.editing || km.active) ? 'is-active' : ''}" style="color:#e9d5ff;border-color:rgba(192,132,252,0.45);" title="Mở lớp phủ kéo thả phím chơi game (phím tắt F11)">⌨ Cài phím</button>` : ''}
-                        <button data-act="clean_ram" data-mid="${m.index}" ${(!m.running || !m.booted || m.busy) ? 'disabled' : ''} class="glass-pill" style="color:#bae6fd;border-color:rgba(56,189,248,0.42);" title="Xả cache & dọn app nền giúp máy chạy mượt hơn">🧹 Dọn RAM</button>
-                        ${!m.is_tv ? `<button data-act="eco" data-mid="${m.index}" ${(!m.running || !m.booted || m.busy) ? 'disabled' : ''} class="glass-pill ${m.eco_mode ? 'is-active' : ''}" style="color:#a7f3d0;border-color:rgba(52,211,153,0.42);" title="Tắt hiệu ứng chuyển cảnh, giảm sáng &amp; tự động dọn RAM mỗi 30 phút để treo game mượt cả ngày">🌙 ${m.eco_mode ? 'Đang Treo (Eco)' : 'Treo game (Eco)'}</button>` : ''}
-                        <button data-act="compact" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill" style="color:#a7f3d0;border-color:rgba(52,211,153,0.4);">🗜 Thu gọn dung lượng</button>
-                        <button data-act="backup" data-mid="${m.index}" ${(m.running || m.busy) ? 'disabled' : ''} class="glass-pill" style="color:#fde68a;border-color:rgba(252,211,77,0.42);" title="${m.running ? 'Dừng máy ảo trước khi sao lưu' : 'Xuất toàn bộ máy ảo (app, tài khoản, IMEI) thành 1 tệp .vdbak để cài lại Win hoặc chuyển máy khác'}">📦 Sao lưu</button>
-                        <button data-act="coldboot" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill">↻ Khởi động lại</button>
-                        <button data-act="rename" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill">✎ Đổi tên</button>
-                        <button data-act="shortcut" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill">+ Desktop</button>
+                        ${!(m.root_mode && !m.is_tv) ? `<button data-act="playstore" data-mid="${m.index}" ${(!m.running || !m.booted || m.busy) ? 'disabled' : ''} class="glass-pill">▶ ${esc(t('btn_play_store'))}</button>` : ''}
+                        <button data-act="apk" data-mid="${m.index}" ${(!m.running || !m.booted || m.busy) ? 'disabled' : ''} class="glass-pill">↓ ${esc(t('btn_install_apk'))}</button>
+                        ${(STATE.keymap_supported && !m.is_tv) ? `<button data-act="keymap" data-mid="${m.index}" ${(!m.running || m.busy) ? 'disabled' : ''} class="glass-pill ${(km.editing || km.active) ? 'is-active' : ''}" style="color:#e9d5ff;border-color:rgba(192,132,252,0.45);">⌨ ${esc(t('btn_keymap'))}</button>` : ''}
+                        <button data-act="clean_ram" data-mid="${m.index}" ${(!m.running || !m.booted || m.busy) ? 'disabled' : ''} class="glass-pill" style="color:#bae6fd;border-color:rgba(56,189,248,0.42);">🧹 ${esc(t('btn_trim_ram'))}</button>
+                        ${!m.is_tv ? `<button data-act="eco" data-mid="${m.index}" ${(!m.running || !m.booted || m.busy) ? 'disabled' : ''} class="glass-pill ${m.eco_mode ? 'is-active' : ''}" style="color:#a7f3d0;border-color:rgba(52,211,153,0.42);">🌙 ${esc(m.eco_mode ? t('eco_active_label') : t('btn_eco'))}</button>` : ''}
+                        <button data-act="uninstall_apps" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill ${getUninstallPanel(m.index).open ? 'is-active' : ''}" style="color:#fda4af;border-color:rgba(251,113,133,0.42);">🗑 ${esc(t('btn_uninstall_apps'))}</button>
+                        <button data-act="backup" data-mid="${m.index}" ${(m.running || m.busy) ? 'disabled' : ''} class="glass-pill" style="color:#fde68a;border-color:rgba(252,211,77,0.42);">📦 ${esc(t('btn_backup'))}</button>
+                        <button data-act="coldboot" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill">↻ ${esc(t('btn_restart'))}</button>
+                        <button data-act="rename" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill">✎ ${esc(t('btn_rename'))}</button>
+                        <button data-act="shortcut" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} class="glass-pill">${esc(t('btn_desktop'))}</button>
                       </div>
                       <div class="drawer-delete-row">
-                        <button data-act="delete" data-mid="${m.index}" ${(m.running || m.busy) ? 'disabled' : ''} class="glass-btn-stop pill-btn">✕ Xóa máy</button>
+                        <button data-act="delete" data-mid="${m.index}" ${(m.running || m.busy) ? 'disabled' : ''} class="glass-btn-stop pill-btn">✕ ${esc(t('btn_delete'))}</button>
                       </div>
                     </div>
                   </div>
@@ -1489,17 +2127,18 @@ HTML_TEMPLATE = r'''<!doctype html>
                     <div class="drawer-notice-box ${isAlertText(m.status_title + ' ' + m.status_detail) ? 'is-error' : ''}">
                       <div class="drawer-notice-main">
                         <span class="drawer-notice-dot ${m.running && m.booted ? 'is-running' : ''}"></span>
-                        <span><strong>${esc(m.status_title)}</strong> — ${linkifyVietDroid(m.status_detail)}</span>
+                        <span><strong>${esc(dispStatusTitle)}</strong> — ${linkifyVietDroid(dispStatusDetail)}</span>
                       </div>
                       ${cMsg ? `<span class="drawer-notice-pill ${isAlertText(cMsg) ? 'is-error' : ''}">${linkifyVietDroid(cMsg)}</span>` : ''}
                     </div>
+                    ${renderUninstallInlinePanel(m)}
 
                     <div class="settings-grid">
                   <div class="settings-col">
-                    <div class="col-heading">${m.is_tv ? 'Cấu hình hiển thị &amp; Đồ họa TV' : (m.category === 'tablet' ? 'Cấu hình Tablet &amp; Đồ họa' : 'Hiệu năng &amp; Đồ họa')}</div>
+                    <div class="col-heading">${esc(t('perf_graphics'))}</div>
 
                     <div class="field-block">
-                      <label class="field-label">${m.is_tv ? 'Chế độ hiển thị TV' : (m.category === 'tablet' ? 'Chế độ Tablet' : 'Chế độ hiệu năng')}</label>
+                      <label class="field-label">${esc(t('lbl_perf_mode'))}</label>
                       <select data-field="profile" data-mid="${m.index}" ${locked ? 'disabled' : ''} class="glass-input">
                         ${profileOptionsHtml(m.category, m.profile)}
                       </select>
@@ -1507,38 +2146,41 @@ HTML_TEMPLATE = r'''<!doctype html>
                     </div>
 
                     <div class="field-block">
-                      <label class="field-label">Đồ họa</label>
+                      <label class="field-label">${esc(t('lbl_graphics'))}</label>
                       <select data-field="graphics" data-mid="${m.index}" ${locked ? 'disabled' : ''} class="glass-input">
-                        <option value="GPU của máy" ${m.graphics === 'GPU của máy' ? 'selected' : ''}>GPU của máy (OpenGL ổn định)</option>
-                        <option value="GPU của máy (Vulkan)" ${m.graphics === 'GPU của máy (Vulkan)' ? 'selected' : ''}>GPU của máy (Vulkan — Game 3D)</option>
-                        <option value="Tự động" ${m.graphics === 'Tự động' ? 'selected' : ''}>Tự động</option>
-                        <option value="Phần mềm ổn định (SwANGLE - CPU)" ${m.graphics === 'Phần mềm ổn định (SwANGLE - CPU)' ? 'selected' : ''}>Phần mềm ổn định (SwANGLE - CPU)</option>
-                        <option value="Kết xuất bằng CPU" ${m.graphics === 'Kết xuất bằng CPU' ? 'selected' : ''}>Kết xuất bằng CPU (SwiftShader)</option>
+                        <option value="GPU của máy" ${m.graphics === 'GPU của máy' ? 'selected' : ''}>${esc(graphicsOptionLabel('GPU của máy'))}</option>
+                        <option value="GPU của máy (Vulkan)" ${m.graphics === 'GPU của máy (Vulkan)' ? 'selected' : ''}>${esc(graphicsOptionLabel('GPU của máy (Vulkan)'))}</option>
+                        <option value="Tự động" ${m.graphics === 'Tự động' ? 'selected' : ''}>${esc(graphicsOptionLabel('Tự động'))}</option>
+                        <option value="Phần mềm ổn định (SwANGLE - CPU)" ${m.graphics === 'Phần mềm ổn định (SwANGLE - CPU)' ? 'selected' : ''}>${esc(graphicsOptionLabel('Phần mềm ổn định (SwANGLE - CPU)'))}</option>
+                        <option value="Kết xuất bằng CPU" ${m.graphics === 'Kết xuất bằng CPU' ? 'selected' : ''}>${esc(graphicsOptionLabel('Kết xuất bằng CPU'))}</option>
                       </select>
-                      <p class="field-hint">${esc(GRAPHICS_HINTS[m.graphics] || '')}</p>
+                      <p class="field-hint">${esc(graphicsHintText(m.graphics))}</p>
                     </div>
 
                     <div class="field-block">
-                      <label class="field-label">Bộ nhớ trong (Ổ cứng máy ảo)</label>
-                      <select data-field="storage_gb" data-mid="${m.index}" ${locked ? 'disabled' : ''} class="glass-input">
-                        <option value="8" ${m.storage_gb == 8 ? 'selected' : ''}>8 GB — ${m.is_tv ? 'Khuyên dùng cho TV xem phim/YouTube' : 'Nhẹ, dùng cho app cơ bản'}</option>
-                        <option value="16" ${m.storage_gb == 16 ? 'selected' : ''}>16 GB (Khuyên dùng) — ${m.is_tv ? 'Thoải mái app TV &amp; giải trí' : 'Thoải mái app &amp; game'}</option>
-                        <option value="32" ${m.storage_gb == 32 ? 'selected' : ''}>32 GB — Cài nhiều app/game dung lượng lớn</option>
-                        <option value="64" ${m.storage_gb == 64 ? 'selected' : ''}>64 GB — Tối đa cho kho app rất nặng</option>
+                      <label class="field-label">${esc(t('lbl_storage'))}</label>
+                      <select data-field="storage_gb" data-mid="${m.index}" ${(locked || m.has_userdata) ? 'disabled' : ''} class="glass-input">
+                        ${(m.has_userdata && m.actual_storage_gb && ![8, 16, 32, 64].includes(m.actual_storage_gb)) ? `<option value="${m.actual_storage_gb}" selected>${m.actual_storage_gb} GB</option>` : ''}
+                        <option value="8" ${(m.actual_storage_gb || m.storage_gb) == 8 ? 'selected' : ''}>${esc(t('sto_8'))}</option>
+                        <option value="16" ${(m.actual_storage_gb || m.storage_gb) == 16 ? 'selected' : ''}>${esc(t('sto_16'))}</option>
+                        <option value="32" ${(m.actual_storage_gb || m.storage_gb) == 32 ? 'selected' : ''}>${esc(t('sto_32'))}</option>
+                        <option value="64" ${(m.actual_storage_gb || m.storage_gb) == 64 ? 'selected' : ''}>${esc(t('sto_64'))}</option>
                       </select>
-                      ${(!m.has_userdata && m.drive_free_gb > 0 && m.drive_free_gb < (m.storage_gb * 1.22))
-                        ? `<p class="field-hint is-error">⚠ Ổ ${esc(m.drive_label)} hiện chỉ còn ${m.drive_free_gb.toFixed(1)} GB trống — không đủ cho mức bộ nhớ trong ${m.storage_gb} GB bạn đang chọn (giới hạn ổ cứng máy tính, không phải lỗi VietDroid). Hãy giảm xuống 16 GB hoặc 32 GB là chạy ngay (thực tế 8–16 GB đã dư dùng).</p>`
-                        : `<p class="field-hint">${m.drive_free_gb > 0 ? `Ổ ${esc(m.drive_label)} còn trống <strong>${m.drive_free_gb.toFixed(1)} GB</strong> · ` : ''}Mức trần tối đa — dùng tới đâu mới chiếm ổ cứng thật tới đó. Gỡ app xong bấm <strong>Thu gọn dung lượng</strong> để trả trống về ổ cứng.</p>`}
+                      ${(m.has_userdata && m.actual_storage_gb > 0 && m.actual_storage_gb <= 6)
+                        ? `<p class="field-hint" style="color:#fde68a;">⚠ Máy cũ này tạo ở phân vùng gốc <strong>${m.actual_storage_gb} GB</strong> (Android 14/16 mã hóa không tự nới phân vùng sau khi đã tạo). Hãy tạo máy mới chọn 16–32 GB để cài TikTok/game nặng thoải mái.</p>`
+                        : ((!m.has_userdata && m.drive_free_gb > 0 && m.drive_free_gb < (m.storage_gb * 1.22))
+                            ? `<p class="field-hint is-error">⚠ ${esc(t('sto_free_prefix', { drive: m.drive_label }))} ${m.drive_free_gb.toFixed(1)} GB (&lt; ${m.storage_gb} GB).</p>`
+                            : `<p class="field-hint">${m.drive_free_gb > 0 ? `${esc(t('sto_free_prefix', { drive: m.drive_label }))} <strong>${m.drive_free_gb.toFixed(1)} GB</strong> · ` : ''}${esc(t('sto_hint_tail'))}</p>`)}
                     </div>
                   </div>
 
                   <div class="settings-col right-col">
-                    <div class="col-heading">${m.is_tv ? 'Tiện ích TV &amp; Proxy riêng' : 'Tiện ích &amp; Proxy riêng'}</div>
+                    <div class="col-heading">${esc(t('utils_proxy'))}</div>
 
                     <div class="toggle-row">
                       <div>
-                        <div class="toggle-title">Bật âm thanh</div>
-                        <div class="toggle-sub">Xuất âm thanh Android ra loa máy tính (tắt để nhẹ máy hơn)</div>
+                        <div class="toggle-title">${esc(t('lbl_audio'))}</div>
+                        <div class="toggle-sub">${esc(t('lbl_audio_desc'))}</div>
                       </div>
                       <button data-toggle="audio" data-mid="${m.index}" ${locked ? 'disabled' : ''} type="button" class="toggle-track ${m.audio ? 'is-on' : ''}"><span class="toggle-thumb"></span></button>
                     </div>
@@ -1546,43 +2188,48 @@ HTML_TEMPLATE = r'''<!doctype html>
                     ${m.is_tv ? `
                     <div class="toggle-row" style="border-radius:12px;padding:8px 10px;background:rgba(56,189,248,0.08);border:1px solid rgba(125,211,252,0.22);">
                       <div>
-                        <div class="toggle-title" style="color:#bae6fd;">🎮 Điều khiển Android TV / Google TV</div>
-                        <div class="toggle-sub">Dùng phím mũi tên <strong>↑ ↓ ← →</strong> để di chuyển, <strong>Enter</strong> chọn (OK), <strong>Esc</strong> quay lại. TV dùng ảnh Google chính chủ (không dùng Root / Cài phím cảm ứng).</div>
+                        <div class="toggle-title" style="color:#bae6fd;">🎮 Android TV / Google TV</div>
+                        <div class="toggle-sub">↑ ↓ ← → · Enter · Esc</div>
                       </div>
                     </div>
                     ` : `
                     <div class="toggle-row">
                       <div>
-                        <div class="toggle-title">Bật Root (adb root / su)</div>
-                        <div class="toggle-sub">${m.api_level === 36 ? 'Root hiện chỉ hỗ trợ Android 14 (chưa hỗ trợ Android 16).' : 'Dùng ảnh Android 14 Google APIs chính chủ · Hỗ trợ app cần quyền Root'}</div>
+                        <div class="toggle-title">${esc(t('lbl_root'))}</div>
+                        <div class="toggle-sub">${esc(m.api_level === 36 ? t('root_android14_only') : t('lbl_root_desc'))}</div>
                       </div>
                       <button data-toggle="root_mode" data-mid="${m.index}" ${(locked || m.api_level === 36) ? 'disabled' : ''} type="button" class="toggle-track ${m.root_mode ? 'is-on' : ''}"><span class="toggle-thumb"></span></button>
                     </div>
 
                     <div class="toggle-row">
                       <div>
-                        <div class="toggle-title">Tự dọn RAM mỗi 30 phút</div>
-                        <div class="toggle-sub">${m.eco_mode ? 'Đang tự động kích hoạt theo chế độ Treo game (Eco) · Không tắt game đang mở' : 'Tự xả cache &amp; tiến trình nền định kỳ (chế độ Treo game Eco luôn tự bật tính năng này)'}</div>
+                        <div class="toggle-title">${esc(t('lbl_auto_ram'))}</div>
+                        <div class="toggle-sub">${esc(t('lbl_auto_ram_desc'))}</div>
                       </div>
                       <button data-toggle="auto_clean_ram" data-mid="${m.index}" ${(m.busy || m.eco_mode) ? 'disabled' : ''} type="button" class="toggle-track ${(m.auto_clean_ram || m.eco_mode) ? 'is-on' : ''}"><span class="toggle-thumb"></span></button>
                     </div>
                     `}
 
+                    <div class="field-block">
+                      <label class="field-label">${esc(t('lbl_tags'))}</label>
+                      <input data-field="tags_csv" data-mid="${m.index}" ${m.busy ? 'disabled' : ''} type="text" value="${esc((m.tags || []).join(', '))}" placeholder="${esc(t('lbl_tags_placeholder'))}" class="glass-input">
+                    </div>
+
                     <div class="field-block" style="padding-top:8px;border-top:1px solid rgba(255,255,255,0.10);">
                       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                        <label class="field-label">Proxy riêng cho máy này</label>
+                        <label class="field-label">${esc(t('lbl_proxy'))}</label>
                         <span style="font-size:11px;color:${isAlertText(pMsg) ? '#f87171' : '#6ee7b7'};font-weight:600;">${esc(pMsg)}</span>
                       </div>
                       <div class="proxy-row">
                         <select data-field="proxy_mode" data-mid="${m.index}" ${locked ? 'disabled' : ''} class="glass-input">
-                          <option value="none" ${m.proxy_mode === 'none' ? 'selected' : ''}>Không dùng</option>
+                          <option value="none" ${m.proxy_mode === 'none' ? 'selected' : ''}>${esc(t('proxy_none'))}</option>
                           <option value="http" ${m.proxy_mode === 'http' ? 'selected' : ''}>HTTP</option>
                           <option value="socks5" ${m.proxy_mode === 'socks5' ? 'selected' : ''}>SOCKS5</option>
                         </select>
-                        <input data-field="proxy_address" data-mid="${m.index}" ${locked ? 'disabled' : ''} type="text" value="${esc(m.proxy_address)}" placeholder="host:port hoặc host:port:user:pass" class="glass-input">
-                        <button data-act="test_proxy" data-mid="${m.index}" class="glass-pill" style="color:#a5f3fc;padding:6px 11px;">Test IP</button>
+                        <input data-field="proxy_address" data-mid="${m.index}" ${locked ? 'disabled' : ''} type="text" value="${esc(m.proxy_address)}" placeholder="${esc(t('proxy_placeholder'))}" class="glass-input">
+                        <button data-act="test_proxy" data-mid="${m.index}" class="glass-pill" style="color:#a5f3fc;padding:6px 11px;">${esc(t('lbl_proxy_test'))}</button>
                       </div>
-                      <p class="field-hint">${locked ? 'Dừng máy ảo này trước khi thay đổi cấu hình, Root hoặc Proxy.' : 'Mỗi máy ảo chạy 1 IP riêng biệt — tự động chặn rò rỉ QUIC Chrome + đồng bộ múi giờ &amp; GPS theo IP Proxy.'}</p>
+                      <p class="field-hint">${esc(locked ? t('proxy_hint_locked') : t('proxy_hint'))}</p>
                     </div>
                   </div>
                 </div>
@@ -1600,10 +2247,44 @@ HTML_TEMPLATE = r'''<!doctype html>
     function bindListEvents(container) {
       container.querySelectorAll('[data-toggle-row]').forEach(row => {
         row.addEventListener('click', (e) => {
-          if (e.target.closest('[data-play]')) return;
+          if (e.target.closest('[data-play]') || e.target.closest('[data-select-mid]')) return;
           const idx = Number(row.dataset.toggleRow);
           expandedIndex = (expandedIndex === idx) ? null : idx;
           renderList(true);
+        });
+      });
+
+      container.querySelectorAll('[data-select-mid]').forEach(chk => {
+        chk.addEventListener('change', (e) => {
+          e.stopPropagation();
+          const idx = Number(chk.dataset.selectMid);
+          if (chk.checked) selectedIds.add(idx);
+          else selectedIds.delete(idx);
+          renderList(true);
+        });
+      });
+
+      container.querySelectorAll('[data-dropzone]').forEach(dz => {
+        const idx = Number(dz.dataset.dropzone);
+        dz.addEventListener('click', async () => {
+          const res = await window.pywebview.api.push_files(idx, null);
+          if (res && res.message) compactStatusMap[idx] = res.message;
+          refreshState(true);
+        });
+        dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('is-dragover'); });
+        dz.addEventListener('dragleave', () => dz.classList.remove('is-dragover'));
+        dz.addEventListener('drop', async (e) => {
+          e.preventDefault();
+          dz.classList.remove('is-dragover');
+          const paths = [];
+          if (e.dataTransfer && e.dataTransfer.files) {
+            for (const f of e.dataTransfer.files) {
+              if (f.path) paths.push(f.path);
+            }
+          }
+          const res = await window.pywebview.api.push_files(idx, paths.length ? paths : null);
+          if (res && res.message) compactStatusMap[idx] = res.message;
+          refreshState(true);
         });
       });
 
@@ -1666,6 +2347,10 @@ HTML_TEMPLATE = r'''<!doctype html>
           if (!m) return;
           if (act === 'playstore') {
             await window.pywebview.api.open_store(idx);
+          } else if (act === 'push_file') {
+            const res = await window.pywebview.api.push_files(idx, null);
+            if (res && res.message) compactStatusMap[idx] = res.message;
+            refreshState(true);
           } else if (act === 'apk') {
             await window.pywebview.api.install_apk(idx);
           } else if (act === 'keymap') {
@@ -1683,6 +2368,24 @@ HTML_TEMPLATE = r'''<!doctype html>
             await window.pywebview.api.start_machine(idx, true);
           } else if (act === 'shortcut') {
             await window.pywebview.api.create_shortcut(idx);
+          } else if (act === 'uninstall_apps') {
+            const p = getUninstallPanel(idx);
+            p.open = !p.open;
+            if (p.open) {
+              loadUninstallApps(idx);
+            } else {
+              renderList(true);
+            }
+            return;
+          } else if (act === 'open_sync') {
+            openSyncModal(idx);
+            return;
+          } else if (act === 'open_macro') {
+            openMacroModal(idx);
+            return;
+          } else if (act === 'open_mcp') {
+            openMcpModal(idx);
+            return;
           } else if (act === 'compact') {
             compactStatusMap[idx] = 'Đang thu gọn đĩa ảo (giữ nguyên dữ liệu)…';
             renderList(true);
@@ -1708,14 +2411,14 @@ HTML_TEMPLATE = r'''<!doctype html>
             renderList(true);
           } else if (act === 'rename') {
             showModal({
-              title: 'Đổi tên máy ảo',
-              desc: `Nhập tên mới cho máy "${m.name}":`,
+              title: t('modal_rename_title'),
+              desc: t('modal_rename_desc', { name: m.name }),
               inputVal: m.name,
-              placeholder: 'Tên máy ảo…',
+              placeholder: t('create_name_lbl'),
               buttons: [
-                { label: 'Hủy', cls: 'glass-pill' },
+                { label: t('cancel'), cls: 'glass-pill' },
                 {
-                  label: 'Lưu tên',
+                  label: t('modal_rename_save'),
                   cls: 'glass-btn-primary',
                   onClick: async (val) => {
                     if (val && val.trim()) {
@@ -1728,12 +2431,12 @@ HTML_TEMPLATE = r'''<!doctype html>
             });
           } else if (act === 'delete') {
             showModal({
-              title: `Xóa máy "${m.name}"?`,
-              desc: 'Toàn bộ ứng dụng, tài khoản và dữ liệu bên trong máy ảo này sẽ bị xóa vĩnh viễn để giải phóng dung lượng ổ cứng.',
+              title: t('modal_delete_title', { name: m.name }),
+              desc: t('modal_delete_desc'),
               buttons: [
-                { label: 'Hủy', cls: 'glass-pill' },
+                { label: t('cancel'), cls: 'glass-pill' },
                 {
-                  label: 'Xóa vĩnh viễn',
+                  label: t('modal_delete_confirm'),
                   cls: 'glass-btn-stop pill-btn',
                   onClick: async () => {
                     await window.pywebview.api.delete_machine(idx);
@@ -1745,6 +2448,90 @@ HTML_TEMPLATE = r'''<!doctype html>
             });
           }
           refreshState(true);
+        });
+      });
+
+      // Inline Uninstall Apps panel listeners
+      container.querySelectorAll('[data-uninst-close]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = Number(btn.getAttribute('data-uninst-close'));
+          getUninstallPanel(idx).open = false;
+          renderList(true);
+        });
+      });
+      container.querySelectorAll('[data-uninst-refresh]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          loadUninstallApps(Number(btn.getAttribute('data-uninst-refresh')));
+        });
+      });
+      container.querySelectorAll('[data-uninst-start]').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const idx = Number(btn.getAttribute('data-uninst-start'));
+          await window.pywebview.api.start_machine(idx, false);
+          refreshState(true);
+        });
+      });
+      container.querySelectorAll('[data-uninst-compact-only]').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const idx = Number(btn.getAttribute('data-uninst-compact-only'));
+          const p = getUninstallPanel(idx);
+          p.feedbackError = false;
+          p.feedback = 'Đang thu gọn đĩa ảo (.qcow2)…';
+          compactStatusMap[idx] = p.feedback;
+          renderList(true);
+          const res = await window.pywebview.api.compact_machine(idx);
+          p.feedback = (res && res.message) ? res.message : '';
+          compactStatusMap[idx] = p.feedback;
+          renderList(true);
+          refreshState(true);
+        });
+      });
+      container.querySelectorAll('[data-uninst-search]').forEach(inp => {
+        inp.addEventListener('input', () => {
+          const idx = Number(inp.getAttribute('data-uninst-search'));
+          const p = getUninstallPanel(idx);
+          p.search = inp.value;
+          const pos = inp.selectionStart;
+          renderList(true);
+          const next = document.querySelector(`[data-uninst-search="${idx}"]`);
+          if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch (_) {} }
+        });
+      });
+      container.querySelectorAll('[data-uninst-chk]').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const idx = Number(chk.getAttribute('data-uninst-chk'));
+          const pkg = chk.getAttribute('data-pkg');
+          const p = getUninstallPanel(idx);
+          const set = new Set(p.picked || []);
+          if (chk.checked) set.add(pkg); else set.delete(pkg);
+          p.picked = Array.from(set);
+          renderList(true);
+        });
+      });
+      container.querySelectorAll('[data-uninst-compact-chk]').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const idx = Number(chk.getAttribute('data-uninst-compact-chk'));
+          getUninstallPanel(idx).compactAfter = !!chk.checked;
+        });
+      });
+      container.querySelectorAll('[data-uninst-one]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = Number(btn.getAttribute('data-uninst-one'));
+          const pkg = btn.getAttribute('data-pkg');
+          if (pkg) runInlineUninstall(idx, [pkg]);
+        });
+      });
+      container.querySelectorAll('[data-uninst-selected]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = Number(btn.getAttribute('data-uninst-selected'));
+          const p = getUninstallPanel(idx);
+          if (p.picked && p.picked.length) runInlineUninstall(idx, p.picked.slice());
         });
       });
     }
@@ -1985,6 +2772,10 @@ HTML_TEMPLATE = r'''<!doctype html>
       e.preventDefault();
       await window.pywebview.api.open_website();
     });
+    document.getElementById('linkDonate').addEventListener('click', async (e) => {
+      e.preventDefault();
+      await window.pywebview.api.open_url('https://vietdroid.com/donate/');
+    });
 
     document.querySelectorAll('#filterBar button').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -2058,9 +2849,346 @@ HTML_TEMPLATE = r'''<!doctype html>
       }
     });
 
-    window.addEventListener('pywebviewready', () => {
+    // v20 Header Controls: Language, Arrange Grid, Multi-Sync, Macro Recorder, MCP Server, Batch Bar
+    document.getElementById('langSelect').addEventListener('change', async (e) => {
+      const code = e.target.value;
+      const bundle = await window.pywebview.api.set_language(code);
+      if (bundle && bundle.strings) {
+        I18N = bundle;
+        applyStaticI18n();
+        renderList(true);
+      }
+    });
+
+    document.getElementById('btnArrangeWindows').addEventListener('click', async (e) => {
+      const mode = e.shiftKey ? 'cascade' : 'grid';
+      await window.pywebview.api.arrange_windows(mode);
       refreshState(true);
-      setInterval(() => refreshState(false), 1200);
+    });
+
+    function openSyncModal(defaultMasterId) {
+      const running = (STATE && STATE.machines || []).filter(m => m.running && m.booted);
+      const syncState = (STATE && STATE.multi_sync) || {};
+      if (syncState.active) {
+        showModal({
+          title: t('sync_title'),
+          desc: `Đang đồng bộ từ Máy #${syncState.master_id} sang ${(syncState.slave_ids || []).length} máy phụ (trễ ngẫu nhiên 0–${syncState.random_delay_ms}ms, lệch ±${syncState.random_jitter_px}px).`,
+          buttons: [
+            { label: t('close'), cls: 'glass-pill' },
+            { label: t('sync_btn_stop'), cls: 'glass-btn-stop pill-btn', onClick: async () => { await window.pywebview.api.sync_stop(); refreshState(true); } }
+          ]
+        });
+        return;
+      }
+      if (running.length < 2) {
+        showModal({ title: t('sync_title'), desc: 'Cần ít nhất 2 máy ảo đang chạy sẵn sàng để bật Đồng bộ thao tác nhiều máy.', buttons: [{ label: t('close'), cls: 'glass-btn-primary' }] });
+        return;
+      }
+      const bodyHtml = `
+        <div class="field-block">
+          <label class="field-label">${esc(t('sync_master'))}</label>
+          <select id="syncMasterSel" class="glass-input">${running.map(m => `<option value="${m.index}" ${m.index === defaultMasterId ? 'selected' : ''}>${esc(m.name)} (${esc(m.resolution)})</option>`).join('')}</select>
+        </div>
+        <div class="field-block">
+          <label class="field-label">${esc(t('sync_slaves'))}</label>
+          <div id="syncSlaveList" class="check-list"></div>
+        </div>
+        <div class="two-col">
+          <div class="field-block">
+            <label class="field-label">${esc(t('sync_delay'))}</label>
+            <input id="syncDelayInp" type="number" min="0" max="1500" value="60" class="glass-input">
+          </div>
+          <div class="field-block">
+            <label class="field-label">${esc(t('sync_jitter'))}</label>
+            <input id="syncJitterInp" type="number" min="0" max="15" value="2" class="glass-input">
+          </div>
+        </div>
+        <div id="syncWarnArea"></div>
+      `;
+      function renderSlaves(slot) {
+        const masterId = Number(slot.querySelector('#syncMasterSel').value);
+        const listEl = slot.querySelector('#syncSlaveList');
+        listEl.innerHTML = running.filter(m => m.index !== masterId).map(m =>
+          `<label class="check-item"><span><input type="checkbox" class="row-chk" data-slave="${m.index}" checked> ${esc(m.name)}</span><span style="color:#94a3b8;font-size:11px;">${esc(m.resolution)}</span></label>`
+        ).join('');
+        slot.querySelector('#syncWarnArea').innerHTML = '';
+      }
+      async function launchSync(slot, forceAll) {
+        const masterId = Number(slot.querySelector('#syncMasterSel').value);
+        const slaves = Array.from(slot.querySelectorAll('[data-slave]:checked')).map(el => Number(el.dataset.slave));
+        const delayMs = Number(slot.querySelector('#syncDelayInp').value || 0);
+        const jitterPx = Number(slot.querySelector('#syncJitterInp').value || 0);
+        if (!slaves.length) return;
+        if (!forceAll) {
+          const chk = await window.pywebview.api.sync_check(masterId, slaves);
+          if (chk && !chk.ok && (chk.mismatches || []).length) {
+            const rows = chk.mismatches.map(mm =>
+              `• <strong>${esc(mm.name)}</strong>: ${mm.reason === 'orientation' ? `khác hướng (${mm.slave_orient} vs ${mm.master_orient})` : `lệch tỷ lệ ${mm.diff_pct}% (${mm.slave_ratio} vs ${mm.master_ratio})`}`
+            ).join('<br>');
+            slot.querySelector('#syncWarnArea').innerHTML = `
+              <div class="sync-warn-box">
+                <div style="font-weight:700;margin-bottom:4px;">⚠ ${esc(t('sync_warn_mismatch'))}</div>
+                <div>${rows}</div>
+                <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
+                  ${(chk.matched_ids || []).length ? `<button id="btnSyncMatched" class="glass-btn-primary" style="padding:5px 10px;font-size:11.5px;">${esc(t('sync_btn_matched_only'))} (${chk.matched_ids.length})</button>` : ''}
+                  <button id="btnSyncForceAll" class="glass-pill" style="padding:5px 10px;font-size:11.5px;color:#fde68a;">${esc(t('sync_btn_all'))}</button>
+                </div>
+              </div>`;
+            const b1 = slot.querySelector('#btnSyncMatched');
+            if (b1) b1.onclick = async () => {
+              await window.pywebview.api.sync_start(masterId, chk.matched_ids, delayMs, jitterPx);
+              document.getElementById('modalBackdrop').classList.remove('is-open');
+              refreshState(true);
+            };
+            const b2 = slot.querySelector('#btnSyncForceAll');
+            if (b2) b2.onclick = async () => {
+              await window.pywebview.api.sync_start(masterId, slaves, delayMs, jitterPx);
+              document.getElementById('modalBackdrop').classList.remove('is-open');
+              refreshState(true);
+            };
+            return;
+          }
+        }
+        await window.pywebview.api.sync_start(masterId, slaves, delayMs, jitterPx);
+        document.getElementById('modalBackdrop').classList.remove('is-open');
+        refreshState(true);
+      }
+      showModal({
+        title: t('sync_title'),
+        wide: true,
+        bodyHtml,
+        onMount: (slot) => {
+          renderSlaves(slot);
+          slot.querySelector('#syncMasterSel').addEventListener('change', () => renderSlaves(slot));
+        },
+        buttons: [
+          { label: t('cancel'), cls: 'glass-pill' },
+          { label: t('sync_btn_start'), cls: 'glass-btn-primary', keepOpen: true, onClick: (_v, slot) => launchSync(slot, false) }
+        ]
+      });
+    }
+
+    async function openMacroModal(defaultVmId) {
+      const mState = await window.pywebview.api.macro_status();
+      const running = (STATE && STATE.machines || []).filter(m => m.running && m.booted);
+      const saved = (mState && mState.macros) || [];
+      const bodyHtml = `
+        <div class="drawer-left-card">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <select id="macroRecVm" class="glass-input" style="flex:1;">${running.length ? running.map(m => `<option value="${m.index}" ${m.index === defaultVmId ? 'selected' : ''}>${esc(m.name)}</option>`).join('') : '<option value="0">— Chưa có máy đang chạy —</option>'}</select>
+            ${mState && mState.recording
+              ? `<input id="macroSaveName" type="text" class="glass-input" style="flex:1;" placeholder="${esc(t('macro_name_placeholder'))}"><button id="btnMacroStopRec" class="glass-btn-stop pill-btn">${esc(t('macro_stop_rec'))} (${mState.recorded_events})</button>`
+              : `<button id="btnMacroStartRec" class="glass-btn-primary" ${running.length ? '' : 'disabled'}>${esc(t('macro_record'))}</button>`}
+          </div>
+          ${mState && mState.playing ? `<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#6ee7b7;"><span>▶ Đang chạy nền "${esc(mState.playing_name)}" trên ${(mState.playing_targets || []).length} máy (không chiếm chuột PC)</span><button id="btnMacroStopPlay" class="glass-btn-stop pill-btn">${esc(t('macro_stop_play'))}</button></div>` : ''}
+        </div>
+        <div class="two-col">
+          <div class="field-block"><label class="field-label">${esc(t('macro_loops'))}</label><input id="macroLoops" type="number" min="0" value="1" class="glass-input"></div>
+          <div class="field-block"><label class="field-label">${esc(t('sync_delay'))}</label><input id="macroDelay" type="number" min="0" max="1500" value="50" class="glass-input"></div>
+        </div>
+        <div class="check-list">
+          ${saved.length ? saved.map(mc => `
+            <div class="check-item" style="padding:4px 2px;border-bottom:1px solid rgba(255,255,255,0.06);">
+              <div><strong>${esc(mc.name)}</strong> <span style="color:#94a3b8;font-size:11px;">(${mc.events_count} bước · ${mc.duration_s}s)</span></div>
+              <div style="display:flex;gap:5px;">
+                <button data-mplay-one="${esc(mc.id)}" class="glass-pill" style="padding:3px 8px;font-size:11px;color:#6ee7b7;" ${running.length ? '' : 'disabled'}>${esc(t('macro_play_one'))}</button>
+                <button data-mplay-all="${esc(mc.id)}" class="glass-pill" style="padding:3px 8px;font-size:11px;color:#bae6fd;" ${running.length ? '' : 'disabled'}>${esc(t('macro_play_multi'))}</button>
+                <button data-mdel="${esc(mc.id)}" class="glass-pill" style="padding:3px 7px;font-size:11px;color:#fca5a5;">✕</button>
+              </div>
+            </div>`).join('') : '<div style="text-align:center;color:#94a3b8;padding:12px;">Chưa có kịch bản Macro nào. Chọn máy đang chạy rồi bấm Bắt đầu ghi!</div>'}
+        </div>`;
+      showModal({
+        title: t('macro_title'),
+        wide: true,
+        bodyHtml,
+        onMount: (slot) => {
+          const bRec = slot.querySelector('#btnMacroStartRec');
+          if (bRec) bRec.onclick = async () => {
+            await window.pywebview.api.macro_record_start(Number(slot.querySelector('#macroRecVm').value));
+            document.getElementById('modalBackdrop').classList.remove('is-open');
+            refreshState(true);
+          };
+          const bStopRec = slot.querySelector('#btnMacroStopRec');
+          if (bStopRec) bStopRec.onclick = async () => {
+            const nm = (slot.querySelector('#macroSaveName').value || '').trim() || `Macro ${new Date().toLocaleTimeString()}`;
+            await window.pywebview.api.macro_record_stop(nm);
+            document.getElementById('modalBackdrop').classList.remove('is-open');
+            refreshState(true);
+          };
+          const bStopPlay = slot.querySelector('#btnMacroStopPlay');
+          if (bStopPlay) bStopPlay.onclick = async () => {
+            await window.pywebview.api.macro_stop();
+            document.getElementById('modalBackdrop').classList.remove('is-open');
+            refreshState(true);
+          };
+          slot.querySelectorAll('[data-mplay-one]').forEach(b => {
+            b.onclick = async () => {
+              const targetId = Number(slot.querySelector('#macroRecVm').value);
+              const loops = Number(slot.querySelector('#macroLoops').value || 1);
+              const delayMs = Number(slot.querySelector('#macroDelay').value || 40);
+              await window.pywebview.api.macro_play(b.dataset.mplayOne, [targetId], loops, delayMs, 2);
+              document.getElementById('modalBackdrop').classList.remove('is-open');
+              refreshState(true);
+            };
+          });
+          slot.querySelectorAll('[data-mplay-all]').forEach(b => {
+            b.onclick = async () => {
+              const ids = selectedIds.size > 0
+                ? running.filter(m => selectedIds.has(m.index)).map(m => m.index)
+                : running.map(m => m.index);
+              const loops = Number(slot.querySelector('#macroLoops').value || 1);
+              const delayMs = Number(slot.querySelector('#macroDelay').value || 50);
+              await window.pywebview.api.macro_play(b.dataset.mplayAll, ids.length ? ids : running.map(m => m.index), loops, delayMs, 2);
+              document.getElementById('modalBackdrop').classList.remove('is-open');
+              refreshState(true);
+            };
+          });
+          slot.querySelectorAll('[data-mdel]').forEach(b => {
+            b.onclick = async () => {
+              await window.pywebview.api.macro_delete(b.dataset.mdel);
+              document.getElementById('modalBackdrop').classList.remove('is-open');
+              refreshState(true);
+            };
+          });
+        },
+        buttons: [{ label: t('close'), cls: 'glass-pill' }]
+      });
+    }
+
+    async function openMcpModal(vmId) {
+      const cfg = await window.pywebview.api.mcp_config();
+      const vm = (STATE && STATE.machines || []).find(item => item.index === vmId);
+      const isEnabledForVm = vm ? !!vm.mcp_enabled : !!cfg.running;
+      const vmHint = vm
+        ? `<div style="font-size:12px;color:#7dd3fc;padding:7px 10px;border-radius:10px;background:rgba(14,165,233,0.12);border:1px solid rgba(56,189,248,0.28);">${esc(t('mcp_vm_hint', { name: vm.name, id: vm.index }))}</div>`
+        : '';
+      const toggleTitle = vm ? t('mcp_vm_toggle', { name: vm.name }) : t('mcp_enable');
+      const toggleSub = vm
+        ? (isEnabledForVm ? t('mcp_vm_on', { url: cfg.url }) : t('mcp_vm_off'))
+        : (cfg.running ? cfg.url : t('proxy_off'));
+      const bodyHtml = `
+        ${vmHint}
+        <div class="toggle-row" style="padding:8px 10px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);">
+          <div>
+            <div class="toggle-title">${esc(toggleTitle)}</div>
+            <div class="toggle-sub">${esc(toggleSub)}</div>
+          </div>
+          <button id="btnToggleMcpHttp" type="button" class="toggle-track ${isEnabledForVm ? 'is-on' : ''}"><span class="toggle-thumb"></span></button>
+        </div>
+        <div class="field-block">
+          <label class="field-label">${esc(t('mcp_stdio_lbl'))}</label>
+          <div class="code-box">${esc(cfg.stdio_json)}</div>
+        </div>
+        <div class="field-block">
+          <label class="field-label">${esc(t('mcp_http_lbl'))}</label>
+          <div class="code-box">${esc(cfg.http_json)}</div>
+        </div>`;
+      showModal({
+        title: t('mcp_title'),
+        desc: t('mcp_desc'),
+        wide: true,
+        bodyHtml,
+        onMount: (slot) => {
+          slot.querySelector('#btnToggleMcpHttp').onclick = async () => {
+            if (vm) {
+              await window.pywebview.api.mcp_toggle_machine(vm.index, !vm.mcp_enabled);
+            } else {
+              await window.pywebview.api.mcp_toggle(!cfg.running);
+            }
+            await refreshState(true);
+            openMcpModal(vmId);
+          };
+        },
+        buttons: [
+          { label: t('mcp_copy_stdio'), cls: 'glass-pill', keepOpen: true, onClick: () => { navigator.clipboard && navigator.clipboard.writeText(cfg.stdio_json); } },
+          { label: t('mcp_copy_http'), cls: 'glass-pill', keepOpen: true, onClick: () => { navigator.clipboard && navigator.clipboard.writeText(cfg.http_json); } },
+          { label: t('close'), cls: 'glass-btn-primary' }
+        ]
+      });
+    }
+
+    // Batch Action Bar listeners
+    document.getElementById('batchSelectAll').addEventListener('change', (e) => {
+      const machines = (STATE && STATE.machines) || [];
+      const qPre = searchText.trim().toLowerCase();
+      const visible = machines.filter(m => {
+        const okCat = activeFilter === 'all' || catGroup(m.category) === activeFilter;
+        const okTag = !activeTag || (m.tags || []).includes(activeTag);
+        const okQ = !qPre || m.name.toLowerCase().includes(qPre) || m.model_label.toLowerCase().includes(qPre) || (m.tags || []).some(tg => tg.toLowerCase().includes(qPre));
+        return okCat && okTag && okQ;
+      });
+      if (e.target.checked) {
+        visible.forEach(m => selectedIds.add(m.index));
+      } else {
+        selectedIds.clear();
+      }
+      renderList(true);
+    });
+    document.getElementById('btnBatchClear').addEventListener('click', () => { selectedIds.clear(); renderList(true); });
+    document.getElementById('btnBatchStart').addEventListener('click', async () => {
+      await window.pywebview.api.batch_action('start', Array.from(selectedIds), { stagger_s: 5 });
+      refreshState(true);
+    });
+    document.getElementById('btnBatchStop').addEventListener('click', async () => {
+      await window.pywebview.api.batch_action('stop', Array.from(selectedIds), {});
+      refreshState(true);
+    });
+    document.getElementById('btnBatchApk').addEventListener('click', async () => {
+      await window.pywebview.api.batch_action('install_apk', Array.from(selectedIds), {});
+      refreshState(true);
+    });
+    document.getElementById('btnBatchRam').addEventListener('click', async () => {
+      await window.pywebview.api.batch_action('clean_ram', Array.from(selectedIds), {});
+      refreshState(true);
+    });
+    document.getElementById('btnBatchTag').addEventListener('click', () => {
+      showModal({
+        title: t('batch_tag'),
+        desc: `Gắn nhãn/nhóm cho ${selectedIds.size} máy đang chọn (cách nhau dấu phẩy):`,
+        inputVal: '',
+        placeholder: 'Shopee, Game, Zalo',
+        buttons: [
+          { label: t('cancel'), cls: 'glass-pill' },
+          { label: t('save'), cls: 'glass-btn-primary', onClick: async (val) => {
+            await window.pywebview.api.batch_action('set_tags', Array.from(selectedIds), { tags_csv: val });
+            refreshState(true);
+          } }
+        ]
+      });
+    });
+    document.getElementById('btnBatchProxy').addEventListener('click', () => {
+      const bodyHtml = `
+        <div class="field-block">
+          <label class="field-label">Loại Proxy</label>
+          <select id="batchProxyMode" class="glass-input"><option value="http">HTTP</option><option value="socks5">SOCKS5</option><option value="none">Tắt Proxy tất cả</option></select>
+        </div>
+        <div class="field-block">
+          <label class="field-label">Danh sách Proxy (mỗi dòng 1 proxy — tự chia đều cho ${selectedIds.size} máy)</label>
+          <textarea id="batchProxyLines" rows="6" class="glass-input" style="width:100%;font-family:Consolas,monospace;" placeholder="1.2.3.4:8080:user:pass\n5.6.7.8:1080:user:pass"></textarea>
+        </div>`;
+      showModal({
+        title: t('batch_proxy'),
+        wide: true,
+        bodyHtml,
+        buttons: [
+          { label: t('cancel'), cls: 'glass-pill' },
+          { label: t('save'), cls: 'glass-btn-primary', onClick: async (_v, slot) => {
+            const mode = slot.querySelector('#batchProxyMode').value;
+            const lines = (slot.querySelector('#batchProxyLines').value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+            await window.pywebview.api.batch_action('assign_proxies', Array.from(selectedIds), { mode, lines });
+            refreshState(true);
+          } }
+        ]
+      });
+    });
+
+    window.addEventListener('pywebviewready', async () => {
+      try {
+        const bundle = await window.pywebview.api.get_i18n();
+        if (bundle && bundle.strings) { I18N = bundle; applyStaticI18n(); }
+      } catch (e) {}
+      refreshState(true);
+      setInterval(() => { if (!document.hidden) refreshState(false); }, 2000);
     });
   </script>
 </body>
@@ -2085,6 +3213,11 @@ class LiquidGlassBridge:
             on_action_msg=self._set_action_msg,
             screenshots_dir=core.SCREENSHOTS_DIR,
         )
+        self.multi_sync = core.multi_sync.MultiSyncController()
+        self.macros = core.multi_sync.MacroManager(core.DATA / 'macros')
+        self.clipboard_svc = core.ClipboardSyncService(lambda: list(self.machines))
+        self.mcp_http = core.mcp_server.LocalMcpHttpServer(self, server_version=core.APP_VERSION)
+        self._webcams_cache = None
         self.notice = None
         self.sdk_setup_active = False
         self.sdk_setup_title = ''
@@ -2147,6 +3280,9 @@ class LiquidGlassBridge:
         ).start()
         threading.Thread(target=self._disk_scan_loop, daemon=True).start()
         threading.Thread(target=self._poll_loop, daemon=True).start()
+        if any(getattr(m, 'mcp_enabled', False) for m in self.machines):
+            with contextlib.suppress(Exception):
+                self.mcp_http.start()
         if self.auto_setup and not self.core.Android(self.sdk).installed:
             threading.Thread(target=self._start_sdk_setup, args=(True, 'playstore'), daemon=True).start()
         elif self.requested_machine is not None:
@@ -2234,13 +3370,15 @@ class LiquidGlassBridge:
         while not self.closing:
             with self.lock:
                 snapshot = list(self.machines)
-            for m in snapshot:
-                if self.closing:
-                    return
-                used = m.disk_usage_bytes()
-                with self.lock:
-                    self._disk_cache[m.index] = (time.monotonic(), used)
-            if self.stop_poll.wait(12.0):
+            # Defer heavy disk walks while a VM is actively booting so SSD/HDD I/O stays 100% free
+            if not any(m.running and not m.booted for m in snapshot):
+                for m in snapshot:
+                    if self.closing:
+                        return
+                    used = m.disk_usage_bytes()
+                    with self.lock:
+                        self._disk_cache[m.index] = (time.monotonic(), used)
+            if self.stop_poll.wait(60.0):
                 break
 
     def _webview_health_watchdog(self):
@@ -2383,7 +3521,8 @@ class LiquidGlassBridge:
                 ram_label = f'RAM {ram_mb / 1024:.1f} GB' if ram_mb > 0 else ''
                 km_summary = self.keymapper.get_summary(m) if (m.running and not m.is_tv) else None
                 drv_label, drv_free_gb = _drive_free_info(m.avd_home)
-                has_userdata = (m.device_dir / 'userdata-qemu.img').is_file()
+                has_userdata = (m.device_dir / 'userdata-qemu.img').is_file() or (m.device_dir / 'userdata-qemu.img.qcow2').is_file()
+                actual_sto_gb = m.actual_storage_gb() if has_userdata else m.storage_gb
                 machine_rows.append({
                     'index': m.index,
                     'name': m.name,
@@ -2398,10 +3537,18 @@ class LiquidGlassBridge:
                     'profile': m.profile,
                     'graphics': m.graphics,
                     'storage_gb': m.storage_gb,
+                    'actual_storage_gb': actual_sto_gb,
                     'drive_label': drv_label,
                     'drive_free_gb': round(drv_free_gb, 1),
                     'has_userdata': has_userdata,
                     'audio': m.audio,
+                    'mic_enabled': bool(m.mic_enabled),
+                    'camera_front': m.camera_front,
+                    'camera_back': m.camera_back,
+                    'clipboard_sync': bool(m.clipboard_sync),
+                    'mcp_enabled': bool(getattr(m, 'mcp_enabled', False)),
+                    'tags': list(m.tags),
+                    'fullscreen': bool(m.fullscreen),
                     'root_mode': m.root_mode,
                     'auto_clean_ram': m.auto_clean_ram,
                     'eco_mode': m.eco_mode,
@@ -2409,8 +3556,8 @@ class LiquidGlassBridge:
                     'always_on_top': bool(m.always_on_top),
                     'proxy_mode': m.proxy_mode,
                     'proxy_address': m.proxy_address,
-                    'running': m.running,
-                    'booted': m.booted,
+                    'running': False if getattr(m, 'headless_task', False) else m.running,
+                    'booted': False if getattr(m, 'headless_task', False) else m.booted,
                     'busy': m.busy,
                     'ram_mb': ram_mb,
                     'ram_label': ram_label,
@@ -2438,6 +3585,9 @@ class LiquidGlassBridge:
                 'next_index': self.next_index,
                 'total_disk_label': f'{total_bytes / (1024 ** 3):.1f} GB' if any_disk_ready else 'Đang tính…',
                 'machines': machine_rows,
+                'multi_sync': self.multi_sync.status(),
+                'macro': self.macros.status(),
+                'mcp': self.mcp_http.status(),
                 'notice': self.notice,
                 'sdk_setup': {
                     'active': self.sdk_setup_active,
@@ -2465,6 +3615,26 @@ class LiquidGlassBridge:
                 return {'ok': False, 'needs_sdk': True}
             if m.running and not cold_boot:
                 return {'ok': False}
+            profile = self.core.PROFILES[m.profile]
+            # P0: Host RAM & Windows Commit Charge guard before launching a new VM
+            if not m.running:
+                mem_st = self.core.host_memory_status()
+                need_mb = m.allocated_memory(profile) + 350
+                avail_commit = mem_st.get('avail_commit_mb', 0)
+                avail_phys = mem_st.get('avail_phys_mb', 0)
+                if avail_commit > 0 and avail_phys > 0 and avail_phys < 1536 and avail_commit < need_mb:
+                    msg = (
+                        f'RAM trống ({avail_phys / 1024:.1f} GB) và bộ nhớ Commit Windows ({avail_commit / 1024:.1f} GB) đang ở mức cạn, '
+                        f'không đủ để mở "{m.name}" (cần ~{need_mb / 1024:.1f} GB). Hãy đóng bớt ứng dụng/máy ảo hoặc chuyển sang Siêu nhẹ.'
+                    )
+                    m.status = ('Không đủ RAM trống', msg)
+                    self._set_notice(f'Cảnh báo RAM — {m.name}', msg)
+                    return {'ok': False, 'error': msg}
+                if (avail_phys > 0 and avail_phys < need_mb + 512) or (avail_commit > 0 and avail_commit < need_mb):
+                    self._set_notice(
+                        f'⚠ RAM / Commit Windows thấp (trống {avail_phys / 1024:.1f} GB RAM · {avail_commit / 1024:.1f} GB Commit)',
+                        f'Đang mở "{m.name}" (~{need_mb / 1024:.1f} GB). Windows có thể chậm nếu mở thêm máy — nên dùng Siêu nhẹ hoặc Treo nhiều máy.',
+                    )
             previous_radio = m.radio
             previous_build_key = m.build_key
             if previous_radio is None or previous_radio.imei is None or previous_build_key is None:
@@ -2486,7 +3656,6 @@ class LiquidGlassBridge:
                     return {'ok': False}
             m.busy = True
             m.status = ('Đang khởi động lại…' if cold_boot else 'Đang khởi động…', 'Vui lòng chờ Android khởi tạo.')
-            profile = self.core.PROFILES[m.profile]
             renderer = m.renderer
             audio = m.audio
             was_running = m.running
@@ -2563,6 +3732,33 @@ class LiquidGlassBridge:
                 m.auto_clean_ram = bool(changes['auto_clean_ram'])
                 if m.auto_clean_ram and m.running and m.last_ram_clean == 0.0:
                     m.last_ram_clean = time.monotonic()
+            if 'clipboard_sync' in changes:
+                m.clipboard_sync = bool(changes['clipboard_sync'])
+            if 'tags_csv' in changes:
+                m.tags = [x.strip()[:24] for x in str(changes['tags_csv'] or '').split(',') if x.strip()][:8]
+            if 'tags' in changes and isinstance(changes['tags'], list):
+                m.tags = [str(x).strip()[:24] for x in changes['tags'] if str(x).strip()][:8]
+            hw_media_changed = False
+            if 'mic_enabled' in changes:
+                m.mic_enabled = bool(changes['mic_enabled'])
+                hw_media_changed = True
+            if 'camera_front' in changes:
+                val = str(changes['camera_front'] or 'none').strip() or 'none'
+                if val == 'virtualscene':
+                    val = 'emulated'
+                m.camera_front = val
+                # Windows DirectShow cannot open the same physical webcamN on both front & back simultaneously
+                if val.startswith('webcam') and m.camera_back == val:
+                    m.camera_back = 'none'
+                hw_media_changed = True
+            if 'camera_back' in changes:
+                val = str(changes['camera_back'] or 'none').strip() or 'none'
+                m.camera_back = val
+                if val.startswith('webcam') and m.camera_front == val:
+                    m.camera_front = 'none'
+                hw_media_changed = True
+            if hw_media_changed and m.running:
+                self._action_msg[m.index] = 'Đã lưu Camera/Micro — Bấm "↻ Khởi động lại" để máy ảo nhận thiết bị mới.'
             if not m.running:
                 if 'profile' in changes and changes['profile'] in self.core.PROFILES:
                     m.profile = changes['profile']
@@ -2684,8 +3880,21 @@ class LiquidGlassBridge:
                 return {'ok': False, 'message': 'Android TV không dùng nút Đa nhiệm.'}
             if act == 'shake' and m.is_tv:
                 return {'ok': False, 'message': 'Android TV không hỗ trợ cảm biến lắc.'}
-            if act not in ('rotate', 'screenshot', 'shake', 'ontop') and act not in self.core.QUICK_CONTROL_KEYS:
+            if act not in ('rotate', 'screenshot', 'shake', 'ontop', 'fullscreen') and act not in self.core.QUICK_CONTROL_KEYS:
                 return {'ok': False, 'message': 'Thao tác điều khiển không hợp lệ.'}
+
+        if act == 'fullscreen':
+            try:
+                if self.core.IS_WINDOWS:
+                    self.keymapper.ensure_session(m)
+                _fs, msg = m.toggle_fullscreen()
+                with self.lock:
+                    self._action_msg[m.index] = msg
+                return {'ok': True, 'message': msg}
+            except Exception as error:
+                with self.lock:
+                    self._action_msg[m.index] = f'Lỗi toàn màn hình: {error}'
+                return {'ok': False, 'message': str(error)}
 
         if act == 'ontop':
             try:
@@ -2725,8 +3934,18 @@ class LiquidGlassBridge:
                     _active, msg = m.toggle_shaking()
                     with self.lock:
                         self._action_msg[m.index] = msg
+                    if self.multi_sync.active and self.multi_sync.master_id == m.index:
+                        for sid in list(self.multi_sync.slave_ids):
+                            sm = self._find_machine(sid)
+                            if sm and sm.running and sm.booted and not sm.is_tv:
+                                with contextlib.suppress(Exception):
+                                    sm.set_shaking(_active) if hasattr(sm, 'set_shaking') else (sm.start_shaking() if _active else sm.stop_shaking())
                 else:
                     m.send_quick_key(act)
+                    if self.multi_sync.active and self.multi_sync.master_id == m.index:
+                        kc = self.core.QUICK_CONTROL_KEYS.get(act)
+                        if kc is not None:
+                            self.multi_sync.broadcast_keyevent(kc)
             except Exception as error:
                 with self.lock:
                     self._action_msg[m.index] = f'Lỗi điều khiển: {error}'
@@ -2897,6 +4116,66 @@ class LiquidGlassBridge:
 
         self.work.submit(worker)
         return {'ok': True, 'message': 'Đang thu gọn đĩa ảo…'}
+
+    def list_machine_apps(self, index):
+        with self.lock:
+            m = self._find_machine(int(index))
+            if not m:
+                return {'ok': False, 'message': 'Không tìm thấy máy ảo.', 'apps': [], 'cached': False}
+            is_live = bool(m.running and m.booted)
+        if not is_live:
+            return {'ok': True, 'cached': True, 'apps': m.load_cached_apps()}
+        try:
+            apps = m.list_installed_apps_detailed()
+            return {'ok': True, 'cached': False, 'apps': apps}
+        except Exception as error:
+            cached = m.load_cached_apps()
+            if cached:
+                return {'ok': True, 'cached': True, 'apps': cached}
+            return {'ok': False, 'message': str(error), 'apps': [], 'cached': False}
+
+    def uninstall_machine_apps(self, index, packages, compact_after=True):
+        with self.lock:
+            m = self._find_machine(int(index))
+            if not m or m.busy:
+                return {'ok': False, 'message': 'Máy đang bận xử lý tác vụ khác.'}
+            is_live = bool(m.running and m.booted)
+            pkgs = [str(p or '').strip() for p in (packages or []) if str(p or '').strip()]
+            if not pkgs:
+                return {'ok': False, 'message': 'Chưa chọn ứng dụng nào.'}
+            m.busy = True
+            do_compact = True if not is_live else bool(compact_after)
+            m.status = ('Đang xóa ứng dụng…', f'Đang xóa {len(pkgs)} ứng dụng…')
+            self._compact_msg[m.index] = 'Đang xóa ứng dụng…'
+
+        def worker():
+            try:
+                if not is_live:
+                    ok, msg, _removed = m.uninstall_apps_offline_and_reclaim(pkgs)
+                else:
+                    ok, msg, _removed = m.uninstall_apps_and_reclaim(pkgs, compact_after=do_compact)
+                used = m.disk_usage_bytes()
+                with self.lock:
+                    self._disk_cache[m.index] = (time.monotonic(), used)
+                    self._compact_msg[m.index] = msg
+                m.status = ('Đã xóa ứng dụng' if ok else 'Xóa ứng dụng thất bại', msg)
+                if not ok:
+                    self._set_notice(f'Xóa ứng dụng {m.name}', msg)
+            except Exception as error:
+                with self.lock:
+                    self._compact_msg[m.index] = f'Lỗi: {error}'
+                m.status = ('Xóa ứng dụng thất bại', str(error))
+            finally:
+                m.busy = False
+
+        if do_compact or not is_live:
+            self.work.submit(worker)
+            return {'ok': True, 'pending': True, 'message': 'Đang xóa ứng dụng…'}
+        # Fast non-compact mode runs synchronously so the inline list refreshes immediately
+        worker()
+        with self.lock:
+            final_msg = self._compact_msg.get(m.index, 'Đã gỡ xong.')
+        return {'ok': True, 'message': final_msg}
 
     def export_machine(self, index):
         with self.lock:
@@ -3200,7 +4479,7 @@ class LiquidGlassBridge:
 
     def open_url(self, url):
         target = str(url or '').strip()
-        if not target.startswith(('https://vietdroid.com', 'http://vietdroid.com', 'https://www.vietdroid.com', 'https://github.com/svfuns/Vietdroid')):
+        if not target.startswith(('https://vietdroid.com', 'http://vietdroid.com', 'https://www.vietdroid.com', 'https://github.com/svfuns/Vietdroid', 'https://paypal.me/vietdroid')):
             return {'ok': False}
         if target.startswith('http://vietdroid.com'):
             target = 'https://' + target[len('http://'):]
@@ -3404,11 +4683,41 @@ class LiquidGlassBridge:
                     self.start_machine(queued, False)
                 for m in list(self.machines):
                     self._poll_one(m)
+                self._sync_foreground_priorities()
             except Exception:
                 pass
 
+    def _sync_foreground_priorities(self):
+        """P1: Dynamically boost active foreground VM (above_normal) and throttle background VMs (below_normal)."""
+        if not self.core.IS_WINDOWS:
+            return
+        active = [
+            m for m in list(self.machines)
+            if m.running and m.process is not None and not m.eco_mode and not getattr(m, 'headless_task', False)
+        ]
+        if len(active) < 2:
+            return
+        fg = int(getattr(self.core.USER32.GetForegroundWindow(), 'value', self.core.USER32.GetForegroundWindow()) or 0)
+        if not fg:
+            return
+        any_vm_fg = False
+        hwnd_map = {}
+        for m in active:
+            w = m.window_handle()
+            wi = int(getattr(w, 'value', w) or 0) if w else 0
+            hwnd_map[m.index] = wi
+            if wi and wi == fg:
+                any_vm_fg = True
+        if not any_vm_fg:
+            return
+        for m in active:
+            target_prio = 'above_normal' if hwnd_map.get(m.index) == fg else 'below_normal'
+            if getattr(m, '_applied_priority', None) != target_prio:
+                self.core._set_process_priority(m.process, target_prio)
+                m._applied_priority = target_prio
+
     def _poll_one(self, machine):
-        if machine.busy or machine.process is None:
+        if machine.busy or getattr(machine, 'headless_task', False) or machine.process is None:
             return
         if not machine.running:
             exit_code = machine.process.returncode
@@ -3481,7 +4790,37 @@ class LiquidGlassBridge:
                     self.keymapper.ensure_session(machine)
                 if machine.auto_clean_ram and machine.last_ram_clean == 0.0:
                     machine.last_ram_clean = time.monotonic()
-                if machine.proxy_mode != 'none' and machine.proxy_bridge is not None:
+                def _warm_cache(_m=machine):
+                    time.sleep(2.0)
+                    if _m.running and _m.booted:
+                        with contextlib.suppress(Exception):
+                            _m.apply_performance_tuning()
+                        if not _m.is_tv:
+                            with contextlib.suppress(Exception):
+                                _m.command('emu', 'avd', 'hostmicon', timeout=4)
+                    # P0: Defer heavy app-list disk scan by 25s post-boot (and skip if cache < 24h fresh)
+                    cache_file = _m._apps_cache_file
+                    cache_fresh = False
+                    with contextlib.suppress(OSError):
+                        if cache_file.is_file() and (time.time() - cache_file.stat().st_mtime) < 86400:
+                            cache_fresh = True
+                    if cache_fresh:
+                        return
+                    for _ in range(23):
+                        if self.closing or not _m.running or not _m.booted:
+                            return
+                        time.sleep(1.0)
+                    if _m.running and _m.booted:
+                        with contextlib.suppress(Exception):
+                            _m.list_installed_apps_detailed()
+                self.work.submit(_warm_cache)
+                gpu_check = machine.detect_actual_gpu_mode()
+                if gpu_check == 'cpu_fallback':
+                    machine.status = (
+                        '⚠ Đang chạy đồ họa CPU (chậm)',
+                        'Emulator tự hạ về CPU do driver GPU — hãy cập nhật driver card màn hình hoặc đổi sang GPU của máy.',
+                    )
+                elif machine.proxy_mode != 'none' and machine.proxy_bridge is not None:
                     geo = machine.proxy_geo or {}
                     geo_tag = ' · '.join(p for p in (geo.get('country'), geo.get('timezone')) if p)
                     geo_str = f' ({geo_tag})' if geo_tag else ''
@@ -3549,15 +4888,449 @@ class LiquidGlassBridge:
                 return False
         if self.core.IS_LINUX:
             try:
-                subprocess.Popen(['xdg-open', str(installer.parent)])
-                return True
-            except OSError:
+                import updater
+                return updater.launch_linux_installer(installer)
+            except Exception:
                 return False
         return False
+
+    def get_i18n(self):
+        return self.core.i18n.get_ui_bundle()
+
+    def set_language(self, code):
+        self.core.i18n.set_language(code, self.core.DATA)
+        return self.core.i18n.get_ui_bundle()
+
+    def list_webcams(self, force=False):
+        if force or self._webcams_cache is None or not self._webcams_cache:
+            self._webcams_cache = self.core.list_pc_webcams(self.sdk)
+        return list(self._webcams_cache)
+
+    def arrange_windows(self, mode='grid'):
+        with self.lock:
+            machines = list(self.machines)
+        ok, msg = self.core.arrange_running_windows(machines, mode=mode, anchor_hwnd=self._host_hwnd())
+        self._set_notice('Sắp xếp cửa sổ' if ok else 'Chưa sắp xếp được', msg)
+        return {'ok': ok, 'message': msg}
+
+    def push_files(self, index, file_paths=None):
+        with self.lock:
+            m = self._find_machine(int(index))
+            if not m or not m.running or not m.booted or m.busy:
+                return {'ok': False, 'message': 'Hãy khởi động máy ảo trước khi đẩy file.'}
+        paths = list(file_paths) if file_paths else []
+        if not paths and self.window:
+            dlg_open = webview.FileDialog.OPEN if hasattr(webview, 'FileDialog') else webview.OPEN_DIALOG
+            picked = self.window.create_file_dialog(dlg_open, allow_multiple=True)
+            if picked:
+                paths = list(picked) if isinstance(picked, (list, tuple)) else [picked]
+        if not paths:
+            return {'ok': False}
+        with self.lock:
+            self._action_msg[m.index] = f'Đang chuyển {len(paths)} tệp vào máy ảo…'
+
+        def worker():
+            try:
+                _ok, msg = m.push_files(paths)
+                with self.lock:
+                    self._action_msg[m.index] = msg
+            except Exception as exc:
+                with self.lock:
+                    self._action_msg[m.index] = f'Lỗi chuyển file: {exc}'
+
+        self.work.submit(worker)
+        return {'ok': True, 'message': f'Đang chuyển {len(paths)} tệp…'}
+
+    def batch_action(self, action, ids, opts=None):
+        opts = opts or {}
+        id_list = [int(x) for x in (ids or [])]
+        if not id_list:
+            return {'ok': False}
+        if action == 'start':
+            max_wait_s = max(12, min(45, int(opts.get('max_wait_s', 30))))
+
+            def _staggered():
+                started = 0
+                stopped_low_ram = False
+                targets = [self._find_machine(i) for i in id_list]
+                targets = [m for m in targets if m and not m.running and not m.busy]
+                total = len(targets)
+                for pos, m in enumerate(targets, 1):
+                    if self.closing:
+                        break
+                    # P0: Resource-aware sequential boot — check Windows Commit RAM before each VM
+                    mem_st = self.core.host_memory_status()
+                    prof = self.core.PROFILES.get(m.profile) or self.core.PROFILES['Mượt']
+                    need_mb = m.allocated_memory(prof) + 350
+                    avail_commit = mem_st.get('avail_commit_mb', 0)
+                    avail_phys = mem_st.get('avail_phys_mb', 0)
+                    if avail_commit > 0 and avail_phys > 0 and avail_phys < 1536 and avail_commit < need_mb:
+                        stopped_low_ram = True
+                        break
+                    self._set_notice(
+                        f'Khởi động tuần tự ({pos}/{total})',
+                        f'Đang mở "{m.name}" — chờ máy ổn định rồi mới mở máy tiếp theo để tránh nghẽn CPU/ổ cứng…',
+                    )
+                    res = self.start_machine(m.index, False)
+                    if not (res and res.get('ok')):
+                        continue
+                    started += 1
+                    if pos < total:
+                        # Wait until this VM finishes booting (or stops, or max_wait_s) before launching next
+                        deadline = time.monotonic() + max_wait_s
+                        while time.monotonic() < deadline and not self.closing:
+                            time.sleep(1.0)
+                            if m.booted or (not m.running and not m.busy):
+                                break
+                        if not self.closing:
+                            time.sleep(2.0)
+                if stopped_low_ram:
+                    self._set_notice(
+                        'Đã tạm dừng khởi động hàng loạt (RAM thấp)',
+                        f'Đã mở {started}/{total} máy ảo. Dừng mở thêm để tránh tràn RAM làm đơ Windows.',
+                    )
+                else:
+                    self._set_notice('Khởi động hàng loạt', f'Đã khởi động tuần tự an toàn {started}/{total} máy ảo.')
+
+            threading.Thread(target=_staggered, daemon=True).start()
+            return {'ok': True}
+        if action == 'stop':
+            for idx in id_list:
+                self.stop_machine(idx)
+            self._set_notice('Dừng hàng loạt', f'Đang dừng {len(id_list)} máy ảo đã chọn.')
+            return {'ok': True}
+        if action == 'clean_ram':
+            for idx in id_list:
+                self.clean_ram(idx)
+            return {'ok': True}
+        if action == 'install_apk':
+            if not self.window:
+                return {'ok': False}
+            dlg_open = webview.FileDialog.OPEN if hasattr(webview, 'FileDialog') else webview.OPEN_DIALOG
+            picked = self.window.create_file_dialog(dlg_open, file_types=('Android Packages (*.apk;*.xapk;*.apkm;*.apks)', 'Tất cả tệp (*.*)'))
+            if not picked:
+                return {'ok': False}
+            apk = picked[0] if isinstance(picked, (list, tuple)) else picked
+
+            def _batch_apk():
+                ok_n, fail_n = 0, 0
+                for idx in id_list:
+                    m = self._find_machine(idx)
+                    if m and m.running and m.booted:
+                        try:
+                            m.install(apk)
+                            ok_n += 1
+                        except Exception:
+                            fail_n += 1
+                self._set_notice('Cài APK hàng loạt', f'Đã cài {Path(apk).name}: thành công {ok_n} máy, lỗi/chưa chạy {fail_n} máy.')
+
+            self.work.submit(_batch_apk)
+            return {'ok': True}
+        if action == 'set_tags':
+            tags = [x.strip()[:24] for x in str(opts.get('tags_csv', '')).split(',') if x.strip()][:8]
+            with self.lock:
+                for idx in id_list:
+                    m = self._find_machine(idx)
+                    if m:
+                        m.tags = list(tags)
+                self._save_machines()
+            self._set_notice('Đã cập nhật nhãn', f'Đã gắn nhãn cho {len(id_list)} máy.')
+            return {'ok': True}
+        if action == 'assign_proxies':
+            mode = str(opts.get('mode', 'http')).strip().lower()
+            if mode not in self.core.PROXY_MODE_LABELS:
+                mode = 'http'
+            lines = [str(x).strip() for x in (opts.get('lines') or []) if str(x).strip()]
+            updated = 0
+            with self.lock:
+                for i, idx in enumerate(id_list):
+                    m = self._find_machine(idx)
+                    if not m or m.running:
+                        continue
+                    if mode == 'none':
+                        m.proxy_mode = 'none'
+                        m.proxy_address = ''
+                        updated += 1
+                    elif i < len(lines):
+                        m.proxy_mode = mode
+                        m.proxy_address = lines[i]
+                        updated += 1
+                self._save_machines()
+            self._set_notice('Phân bổ Proxy hàng loạt', f'Đã cập nhật Proxy cho {updated}/{len(id_list)} máy đang dừng.')
+            return {'ok': True}
+        return {'ok': False}
+
+    def sync_check(self, master_id, slave_ids):
+        m = self._find_machine(int(master_id))
+        if not m or not m.running:
+            return {'ok': False, 'error': 'Máy chính chưa chạy.'}
+        m_info = m.get_screen_info()
+        s_infos = []
+        for sid in (slave_ids or []):
+            sm = self._find_machine(int(sid))
+            if sm and sm.running and sm.booted and sm.index != m.index:
+                s_infos.append(sm.get_screen_info())
+        return self.core.multi_sync.check_sync_compatibility(m_info, s_infos)
+
+    def sync_start(self, master_id, slave_ids, random_delay_ms=0, random_jitter_px=0):
+        m = self._find_machine(int(master_id))
+        if not m or not m.running:
+            return {'ok': False, 'error': 'Máy chính chưa chạy.'}
+        m_info = m.get_screen_info()
+        slaves = []
+        for sid in (slave_ids or []):
+            sm = self._find_machine(int(sid))
+            if sm and sm.running and sm.booted and sm.index != m.index:
+                slaves.append(sm.get_screen_info())
+        try:
+            st = self.multi_sync.start(
+                m.index, m_info['hwnd'], m.adb, slaves,
+                random_delay_ms=random_delay_ms, random_jitter_px=random_jitter_px,
+            )
+            self._set_notice('Đang bật Đồng bộ thao tác', f'Máy chính “{m.name}” → {len(slaves)} máy phụ (trễ ngẫu nhiên 0–{st["random_delay_ms"]}ms).')
+            return {'ok': True, 'status': st}
+        except Exception as exc:
+            self._set_notice('Không bật được Đồng bộ', str(exc))
+            return {'ok': False, 'error': str(exc)}
+
+    def sync_stop(self):
+        self.multi_sync.stop()
+        self._set_notice('Đã dừng Đồng bộ', 'Đã tắt đồng bộ thao tác nhiều máy.')
+        return {'ok': True}
+
+    def macro_status(self):
+        return self.macros.status()
+
+    def macro_record_start(self, machine_id):
+        m = self._find_machine(int(machine_id))
+        if not m or not m.running:
+            return {'ok': False, 'error': 'Máy ảo chưa chạy.'}
+        info = m.get_screen_info()
+        try:
+            st = self.macros.start_recording(m.index, info['hwnd'])
+            self._set_notice('Đang ghi Macro', f'Hãy thao tác trên cửa sổ “{m.name}”, xong bấm lại 🎬 Macro → Lưu bản ghi.')
+            return {'ok': True, 'status': st}
+        except Exception as exc:
+            self._set_notice('Không ghi được Macro', str(exc))
+            return {'ok': False, 'error': str(exc)}
+
+    def macro_record_stop(self, save_name):
+        saved_id, count = self.macros.stop_recording(save_name=save_name)
+        if saved_id:
+            self._set_notice('Đã lưu Macro', f'Đã lưu kịch bản “{save_name}” ({count} thao tác).')
+        return {'ok': bool(saved_id), 'id': saved_id, 'count': count}
+
+    def macro_play(self, macro_id, target_ids, loops=1, random_delay_ms=40, random_jitter_px=2):
+        # If Multi-Sync is active and master is targeted, automatically fan out to synced slaves too!
+        ids = list(dict.fromkeys(int(x) for x in (target_ids or [])))
+        if self.multi_sync.active and self.multi_sync.master_id in ids:
+            for sid in self.multi_sync.slave_ids:
+                if sid not in ids:
+                    ids.append(sid)
+        targets = []
+        adb_path = None
+        for mid in ids:
+            m = self._find_machine(mid)
+            if m and m.running and m.booted:
+                targets.append(m.get_screen_info())
+                adb_path = m.adb
+        if not targets or not adb_path:
+            return {'ok': False, 'error': 'Không có máy ảo đang chạy nào để phát Macro.'}
+        try:
+            st = self.macros.play_macro(
+                macro_id, adb_path, targets,
+                loops=loops, random_delay_ms=random_delay_ms, random_jitter_px=random_jitter_px,
+            )
+            self._set_notice('Đang chạy Macro nền', f'Đang phát “{st["playing_name"]}” trên {len(targets)} máy (không chiếm chuột PC).')
+            return {'ok': True, 'status': st}
+        except Exception as exc:
+            self._set_notice('Lỗi chạy Macro', str(exc))
+            return {'ok': False, 'error': str(exc)}
+
+    def macro_stop(self):
+        self.macros.stop_play()
+        self._set_notice('Đã dừng Macro', 'Đã dừng phát kịch bản Macro.')
+        return {'ok': True}
+
+    def macro_delete(self, macro_id):
+        ok = self.macros.delete_macro(macro_id)
+        return {'ok': ok}
+
+    def mcp_status(self):
+        return self.mcp_http.status()
+
+    def mcp_toggle(self, enabled):
+        try:
+            st = self.mcp_http.start() if bool(enabled) else self.mcp_http.stop()
+            self._set_notice('MCP Server', f'Đã bật MCP nội bộ tại {st["url"]}' if st['running'] else 'Đã tắt MCP HTTP nội bộ.')
+            return {'ok': True, 'status': st}
+        except Exception as exc:
+            self._set_notice('Lỗi MCP Server', str(exc))
+            return {'ok': False, 'error': str(exc)}
+
+    def mcp_toggle_machine(self, index, enabled):
+        with self.lock:
+            m = self._find_machine(int(index))
+            if not m:
+                return {'ok': False, 'error': 'Không tìm thấy máy ảo.'}
+            m.mcp_enabled = bool(enabled)
+            self._save_machines()
+            any_enabled = any(getattr(x, 'mcp_enabled', False) for x in self.machines)
+            vm_name = m.name
+        try:
+            cur_running = bool(self.mcp_http.status().get('running'))
+            if any_enabled and not cur_running:
+                st = self.mcp_http.start()
+            elif not any_enabled and cur_running:
+                st = self.mcp_http.stop()
+            else:
+                st = self.mcp_http.status()
+            if enabled:
+                self._set_notice('MCP Server', f'Đã bật quyền AI (MCP) cho máy "{vm_name}" ({st["url"]}).')
+            else:
+                msg = f'Đã tắt quyền AI (MCP) cho máy "{vm_name}".'
+                if not any_enabled:
+                    msg += ' Đã tự động tắt MCP HTTP nội bộ.'
+                self._set_notice('MCP Server', msg)
+            return {'ok': True, 'mcp_enabled': bool(enabled), 'status': st}
+        except Exception as exc:
+            self._set_notice('Lỗi MCP Server', str(exc))
+            return {'ok': False, 'error': str(exc)}
+
+    def mcp_config(self):
+        st = self.mcp_http.status()
+        exe = sys.executable if getattr(sys, 'frozen', False) else str(self.core.APP_DIR / 'VietDroid.pyw')
+        stdio_cfg = {
+            'mcpServers': {
+                'vietdroid': (
+                    {'command': exe, 'args': ['--mcp']}
+                    if getattr(sys, 'frozen', False)
+                    else {'command': sys.executable, 'args': [exe, '--mcp']}
+                )
+            }
+        }
+        http_cfg = {
+            'mcpServers': {
+                'vietdroid-http': {
+                    'url': st['url'],
+                    'headers': {'Authorization': f'Bearer {st["token"]}'},
+                }
+            }
+        }
+        return {
+            **st,
+            'stdio_json': json.dumps(stdio_cfg, ensure_ascii=False, indent=2),
+            'http_json': json.dumps(http_cfg, ensure_ascii=False, indent=2),
+        }
+
+    # --- Live GUI Backend Adapter for Local MCP HTTP Server ---
+    def _mcp_find(self, ref):
+        low = str(ref).strip().lower()
+        with self.lock:
+            for m in self.machines:
+                if str(m.index) == low or m.name.lower() == low or m.device.lower() == low:
+                    if not getattr(m, 'mcp_enabled', False):
+                        raise PermissionError(f'MCP chưa được bật cho máy "{m.name}". Hãy mở VietDroid -> Điều khiển nhanh -> MCP để bật quyền cho máy này.')
+                    return m
+        raise ValueError(f'Machine not found: {ref}')
+
+    def mcp_list_machines(self):
+        with self.lock:
+            return [
+                {
+                    'index': m.index, 'name': m.name, 'model': m.model.name,
+                    'android_api': m.api_level, 'running': m.running, 'booted': m.booted,
+                    'serial': m.serial or '', 'tags': list(m.tags), 'proxy': m.proxy_mode,
+                }
+                for m in self.machines
+                if getattr(m, 'mcp_enabled', False)
+            ]
+
+    def mcp_start_machine(self, ref):
+        m = self._mcp_find(ref)
+        self.start_machine(m.index, False)
+        return f'Starting {m.name}...'
+
+    def mcp_stop_machine(self, ref):
+        m = self._mcp_find(ref)
+        self.stop_machine(m.index)
+        return f'Stopping {m.name}...'
+
+    def mcp_restart_machine(self, ref):
+        m = self._mcp_find(ref)
+        self.start_machine(m.index, True)
+        return f'Restarting {m.name}...'
+
+    def mcp_screenshot_bytes(self, ref):
+        return self._mcp_find(ref).capture_screenshot_bytes()
+
+    def mcp_dump_ui_xml(self, ref):
+        return self._mcp_find(ref).dump_ui_xml()
+
+    def mcp_tap(self, ref, x, y):
+        m = self._mcp_find(ref)
+        m.require_connection()
+        m.command('shell', 'input', 'tap', str(x), str(y), timeout=5)
+        return f'Tapped ({x}, {y}) on {m.name}.'
+
+    def mcp_swipe(self, ref, x1, y1, x2, y2, dur):
+        m = self._mcp_find(ref)
+        m.require_connection()
+        m.command('shell', 'input', 'swipe', str(x1), str(y1), str(x2), str(y2), str(max(40, dur)), timeout=8)
+        return f'Swiped on {m.name}.'
+
+    def mcp_input_text(self, ref, text):
+        m = self._mcp_find(ref)
+        m.input_utf8_text(text)
+        return f'Input text on {m.name}.'
+
+    def mcp_press_key(self, ref, kc):
+        m = self._mcp_find(ref)
+        m.require_connection()
+        m.command('shell', 'input', 'keyevent', str(kc), timeout=5)
+        return f'Pressed keycode {kc} on {m.name}.'
+
+    def mcp_shake_device(self, ref, enabled):
+        m = self._mcp_find(ref)
+        if enabled:
+            m.start_shaking()
+        else:
+            m.stop_shaking()
+        return f'Shake={enabled} on {m.name}.'
+
+    def mcp_rotate_screen(self, ref):
+        m = self._mcp_find(ref)
+        m.rotate_display()
+        return f'Rotated {m.name}.'
+
+    def mcp_list_apps(self, ref):
+        return self._mcp_find(ref).list_third_party_apps()
+
+    def mcp_launch_app(self, ref, pkg):
+        return self._mcp_find(ref).launch_package(pkg)
+
+    def mcp_stop_app(self, ref, pkg):
+        return self._mcp_find(ref).stop_package(pkg)
+
+    def mcp_open_url(self, ref, url):
+        return self._mcp_find(ref).open_url_in_android(url)
+
+    def mcp_install_apk(self, ref, apk_path):
+        self._mcp_find(ref).install(apk_path)
+        return f'Installed {Path(apk_path).name}.'
 
     def shutdown(self):
         self.closing = True
         self.stop_poll.set()
+        with contextlib.suppress(Exception):
+            self.multi_sync.stop()
+        with contextlib.suppress(Exception):
+            self.macros.stop_recording()
+            self.macros.stop_play()
+        with contextlib.suppress(Exception):
+            self.clipboard_svc.stop()
+        with contextlib.suppress(Exception):
+            self.mcp_http.stop()
         with contextlib.suppress(Exception):
             self.keymapper.stop_all()
         for m in list(self.machines):
@@ -3614,6 +5387,8 @@ def _brand_logo_html(core):
 
 _JS_API_METHODS = (
     'ack_update_prompt',
+    'arrange_windows',
+    'batch_action',
     'cancel_sdk_setup',
     'check_updates_manual',
     'clean_ram',
@@ -3624,10 +5399,23 @@ _JS_API_METHODS = (
     'delete_machine',
     'export_machine',
     'get_catalog',
+    'get_i18n',
     'get_state',
     'import_machine',
     'install_apk',
     'install_update',
+    'list_machine_apps',
+    'list_webcams',
+    'macro_delete',
+    'macro_play',
+    'macro_record_start',
+    'macro_record_stop',
+    'macro_status',
+    'macro_stop',
+    'mcp_config',
+    'mcp_status',
+    'mcp_toggle',
+    'mcp_toggle_machine',
     'open_guide',
     'open_keymap_editor',
     'open_log',
@@ -3637,20 +5425,34 @@ _JS_API_METHODS = (
     'open_website',
     'pick_create_location',
     'pick_sdk',
+    'push_files',
     'quick_control',
     'rename_machine',
     'run_banner_action',
+    'set_language',
     'start_machine',
     'stop_machine',
+    'sync_check',
+    'sync_start',
+    'sync_stop',
     'test_proxy',
     'toggle_eco',
     'toggle_keymap',
+    'uninstall_machine_apps',
     'update_machine',
 )
 
 
+_DRIVE_FREE_CACHE = {}
+
+
 def _drive_free_info(path):
-    """Return (drive_label, free_gb) for a Windows/POSIX directory safely without raising."""
+    """Return (drive_label, free_gb) for a Windows/POSIX directory safely with a 30s cache."""
+    key = str(path)
+    now = time.monotonic()
+    cached = _DRIVE_FREE_CACHE.get(key)
+    if cached is not None and (now - cached[0]) < 30.0:
+        return cached[1], cached[2]
     try:
         p = Path(path)
         probe = p
@@ -3658,6 +5460,7 @@ def _drive_free_info(path):
             probe = probe.parent
         free_gb = shutil.disk_usage(probe).free / (1024 ** 3)
         label = p.drive or str(probe)
+        _DRIVE_FREE_CACHE[key] = (now, label, free_gb)
         return label, free_gb
     except OSError:
         return '', 0.0

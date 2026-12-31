@@ -38,6 +38,9 @@ cd "${PROJECT_ROOT}"
   --collect-data certifi \
   --hidden-import liquid_glass_ui \
   --hidden-import keymapper \
+  --hidden-import i18n \
+  --hidden-import multi_sync \
+  --hidden-import mcp_server \
   --hidden-import webview.platforms.gtk \
   --collect-all webview \
   --name VietDroid \
