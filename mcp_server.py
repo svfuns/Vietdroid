@@ -388,8 +388,21 @@ class McpRequestRouter:
 
 def run_stdio_server(backend, server_version='1.23.12.12.16.20'):
     """Run MCP server over stdin/stdout (newline-delimited JSON-RPC 2.0)."""
+    if sys.stdin is None or sys.stdout is None:
+        return
+    try:
+        sys.stdin.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+    try:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
     router = McpRequestRouter(backend, server_version=server_version)
-    for raw_line in sys.stdin:
+    while True:
+        raw_line = sys.stdin.readline()
+        if not raw_line:
+            break
         line = raw_line.strip()
         if not line:
             continue

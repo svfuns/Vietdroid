@@ -5860,7 +5860,7 @@ class HeadlessMcpBackend:
     """Backend adapter for `VietDroid.exe --mcp` stdio mode (attaches to running/offline VMs cleanly)."""
 
     def __init__(self, sdk=None):
-        self.sdk = Path(sdk) if sdk else configured_sdk()
+        self.sdk = Path(sdk) if sdk else find_sdk()
         self.machines, _, _ = load_machines(self.sdk)
 
     def _refresh_serials(self):
@@ -5930,7 +5930,7 @@ class HeadlessMcpBackend:
         m, is_up = self._find(ref)
         if is_up:
             return f'{m.name} is already running ({m.serial}).'
-        m.start(PROFILES[m.profile], m.graphics, m.audio)
+        m.start(PROFILES.get(m.profile) or PROFILES['Mượt'], m.graphics, m.audio)
         return f'Started {m.name} ({m.serial}).'
 
     def mcp_stop_machine(self, ref):
@@ -5945,7 +5945,7 @@ class HeadlessMcpBackend:
         if is_up:
             m.command('emu', 'kill', timeout=8)
             time.sleep(1.5)
-        m.start(PROFILES[m.profile], m.graphics, m.audio)
+        m.start(PROFILES.get(m.profile) or PROFILES['Mượt'], m.graphics, m.audio)
         return f'Restarted {m.name} ({m.serial}).'
 
     def _require_up(self, ref):
@@ -5982,7 +5982,19 @@ class HeadlessMcpBackend:
 
     def mcp_input_text(self, ref, text):
         m = self._require_up(ref)
-        m.input_utf8_text(text)
+        raw = str(text or '')
+        if not raw:
+            return f'Input text on {m.name}.'
+        if all(32 <= ord(c) <= 126 for c in raw):
+            escaped = (
+                raw.replace('\\', '\\\\').replace(' ', '%s').replace('"', '\\"').replace("'", "\\'")
+                .replace('&', '\\&').replace(';', '\\;').replace('(', '\\(').replace(')', '\\)')
+            )
+            m.command('shell', 'input', 'text', escaped, timeout=8)
+        else:
+            b64 = base64.b64encode(raw.encode('utf-8')).decode('ascii')
+            m.command('shell', f'printf %s {b64} | base64 -d | cmd clipboard set-text', timeout=6)
+            m.command('shell', 'input', 'keyevent', '279', timeout=5)
         return f'Input text on {m.name}.'
 
     def mcp_press_key(self, ref, kc):
@@ -6027,8 +6039,16 @@ class HeadlessMcpBackend:
 
     def mcp_install_apk(self, ref, apk_path):
         m = self._require_up(ref)
-        m.install(apk_path)
-        return f'Installed {Path(apk_path).name} on {m.name}.'
+        p = Path(apk_path)
+        if not p.is_file():
+            raise FileNotFoundError(f'APK not found: {apk_path}')
+        if p.suffix.lower() == '.apk':
+            code, out = m.command('install', '-r', '-d', str(p), timeout=180)
+            if code != 0:
+                raise RuntimeError(out or 'adb install failed')
+        else:
+            m.install(p)
+        return f'Installed {p.name} on {m.name}.'
 
 
 if __name__ == '__main__':
@@ -6037,8 +6057,20 @@ if __name__ == '__main__':
     DATA.mkdir(parents=True, exist_ok=True)
     i18n.detect_initial_language(DATA, sys.argv[1:])
     if '--mcp' in sys.argv[1:]:
-        mcp_server.run_stdio_server(HeadlessMcpBackend(), server_version=APP_VERSION)
-        raise SystemExit(0)
+        if IS_WINDOWS and getattr(sys, 'frozen', False):
+            with contextlib.suppress(Exception):
+                ctypes.windll.kernel32.SetDllDirectoryW(None)
+        try:
+            mcp_server.run_stdio_server(HeadlessMcpBackend(), server_version=APP_VERSION)
+            raise SystemExit(0)
+        except SystemExit:
+            raise
+        except Exception as _mcp_err:
+            with contextlib.suppress(Exception):
+                if sys.stderr:
+                    sys.stderr.write(f'VietDroid MCP fatal error: {_mcp_err}\n')
+                    sys.stderr.flush()
+            raise SystemExit(1)
     if IS_WINDOWS:
         # Set per-monitor DPI awareness before creating windows (with fallback for older Windows).
         if SET_DPI_AWARENESS_CONTEXT is not None:
